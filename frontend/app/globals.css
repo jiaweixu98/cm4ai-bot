@@ -2261,7 +2261,7 @@ a.paper-title:focus-visible {
     font-size: 0.8rem;
   }
 
-  .focal-actions .ghost-btn {
+  .focal-actions .focal-return {
     font-size: 0;
     gap: 0;
     width: 36px;
