@@ -120,6 +120,23 @@ const pathOf = url => new URL(url).pathname;
     await delayed.finish();
     await checkDraft("A", "Draft belongs to A");
 
+    // B's pending read must never accept a question drafted in A.
+    const requestCount = requests.length;
+    delayed = delayNext("/api/chat-sessions/B");
+    await choose("B");
+    await delayed.started;
+    await page.getByRole("status").filter({ hasText: "Opening chat" }).waitFor();
+    assert.equal(await input.count(), 0, "The previous composer is not interactive");
+    assert.equal(await page.getByRole("button", { name: "Send message" }).count(), 0);
+    await page.locator("textarea.chat-input").dispatchEvent("keydown", { key: "Enter" });
+    await delayed.finish();
+    await visible("B");
+    assert.equal(requests.slice(requestCount).includes("POST /api/chat-lite"), false);
+    assert.deepEqual(sessions.get("B").messages.map(m => m.content), ["B original question"]);
+    await choose("A");
+    await visible("A");
+    await input.fill("Draft belongs to A");
+
     const generation = delayNext("/api/chat-lite");
     await input.press("Enter");
     await generation.started;
@@ -135,6 +152,25 @@ const pathOf = url => new URL(url).pathname;
     await generation.finish();
     assert.equal(await page.locator(".session-chip.active .session-chip-title").innerText(), "Saved A");
 
+    // The old document remains visible until a cross-intent navigation receives headers.
+    // Reselecting A during that interval should keep the current document and draft.
+    await input.fill("Keep A when a different mode is slow");
+    const nextDocument = url => url.searchParams.get("session") === "Mentor";
+    const started = Promise.withResolvers(), released = Promise.withResolvers();
+    await page.route(nextDocument, async route => {
+      started.resolve();
+      await released.promise;
+      await route.continue();
+    }, { times: 1 });
+    const aBox = await page.locator(".session-chip.active").boundingBox();
+    const mentorBox = await page.locator(".session-chip").filter({ hasText: "Saved Mentor" }).boundingBox();
+    await page.mouse.click(mentorBox.x + 5, mentorBox.y + 5);
+    await started.promise;
+    const aborted = page.waitForEvent("requestfailed", req => nextDocument(new URL(req.url())));
+    await page.mouse.click(aBox.x + 5, aBox.y + 5);
+    released.resolve();
+    await aborted;
+    await checkDraft("A", "Keep A when a different mode is slow");
     await choose("Mentor");
     await visible("Mentor");
     assert.equal(new URL(page.url()).searchParams.get("intent"), "mentor");
@@ -142,7 +178,7 @@ const pathOf = url => new URL(url).pathname;
     await page.getByRole("heading", { name: "What should we work on?" }).waitFor();
     assert.equal(await input.inputValue(), "");
     assert.deepEqual(errors, []);
-    console.log("PASS latest selection, reselect, failed stale read, new-chat overlap, detail retry after repeated failures, busy confirmation and cross-intent navigation.");
+    console.log("PASS latest selection, reselect, failed stale read, new-chat overlap, blocked cross-chat submits, detail retry after repeated failures, busy confirmation and cross-intent navigation.");
   } finally {
     await browser.close();
   }

@@ -115,6 +115,7 @@ export default function Home() {
   const [currentSessionId, setCurrentSessionId] = useState(null);
   const [sessions, setSessions] = useState([]);
   const [failedHistoryTarget, setFailedHistoryTarget] = useState(null);
+  const [openingSession, setOpeningSession] = useState(false);
   const [sessionStatus, setSessionStatus] = useState({ loading: true, saving: false, error: "" });
 
   const [currentQuery, setCurrentQuery] = useState("");
@@ -138,6 +139,7 @@ export default function Home() {
   const sessionSaveTimerRef = useRef(null);
   const sessionCreateRef = useRef(null);
   const sessionNavigationRef = useRef(null);
+  const documentNavigationRef = useRef(null);
   const sessionWriteQueueRef = useRef(Promise.resolve());
   const sessionRevisionsRef = useRef(new Map());
   const sessionConflictsRef = useRef(new Set());
@@ -762,18 +764,43 @@ export default function Home() {
 
   const cancelSessionNavigation = useCallback(() => {
     if (!sessionNavigationRef.current) return;
+    if (documentNavigationRef.current === sessionNavigationRef.current) {
+      window.stop();
+      documentNavigationRef.current = null;
+    }
     sessionNavigationRef.current.abort();
     sessionNavigationRef.current = null;
+    setOpeningSession(false);
     setProfileDefaultsLoading(false);
     setSessionStatus(prev => ({ ...prev, loading: false }));
   }, []);
+
+  // A cross-intent navigation owns the old composer until its document is left.
+  // Browser Back can restore that document from the back-forward cache.
+  useEffect(() => {
+    const restore = event => {
+      if (!event.persisted) return;
+      documentNavigationRef.current = null;
+      cancelSessionNavigation();
+    };
+    window.addEventListener("pageshow", restore);
+    return () => window.removeEventListener("pageshow", restore);
+  }, [cancelSessionNavigation]);
 
   const beginSessionNavigation = useCallback(() => {
     cancelSessionNavigation();
     const controller = new AbortController();
     sessionNavigationRef.current = controller;
+    setOpeningSession(true);
+    setContextOpen(false);
     return controller;
   }, [cancelSessionNavigation]);
+
+  const finishSessionNavigation = useCallback((controller) => {
+    if (!controller || sessionNavigationRef.current !== controller) return;
+    sessionNavigationRef.current = null;
+    setOpeningSession(false);
+  }, []);
 
   const startNewSession = useCallback(async (signal) => {
     setProfileDefaultsLoading(true);
@@ -812,6 +839,7 @@ export default function Home() {
         await startNewSession(signal);
       } else if (target.sessionIntent && target.sessionIntent !== intent) {
         navigateToSession(target.sessionIntent, target.sessionId);
+        documentNavigationRef.current = controller;
       } else {
         setSessionStatus(prev => ({ ...prev, loading: true, error: "" }));
         const payload = await getChatSession({ sessionId: target.sessionId, authToken: matrixUserToken, signal });
@@ -826,9 +854,9 @@ export default function Home() {
       setSessionStatus(prev => ({ ...prev, loading: false }));
       setRailOpen(true);
     } finally {
-      if (sessionNavigationRef.current === controller) sessionNavigationRef.current = null;
+      if (documentNavigationRef.current !== controller) finishSessionNavigation(controller);
     }
-  }, [applySessionSnapshot, beginSessionNavigation, intent, matrixUserToken, navigateToSession, persistSessionNow, startNewSession]);
+  }, [applySessionSnapshot, beginSessionNavigation, finishSessionNavigation, intent, matrixUserToken, navigateToSession, persistSessionNow, startNewSession]);
 
   const requestSessionChange = useCallback((target) => {
     setFailedHistoryTarget(null);
@@ -885,9 +913,9 @@ export default function Home() {
       if (navigation?.signal.aborted) return;
       setSessionStatus(prev => ({ ...prev, loading: false, saving: false, error: error.message }));
     } finally {
-      if (navigation && sessionNavigationRef.current === navigation) sessionNavigationRef.current = null;
+      finishSessionNavigation(navigation);
     }
-  }, [beginSessionNavigation, matrixUserToken, handleStop, startNewSession]);
+  }, [beginSessionNavigation, finishSessionNavigation, matrixUserToken, handleStop, startNewSession]);
 
   const confirmPending = useCallback(async () => {
     const pending = pendingConfirm;
@@ -1109,6 +1137,7 @@ export default function Home() {
   }, [addMessage, currentQuery, intent, phase, runSearch]);
 
   const handleSend = async (presetText, requestedIntent) => {
+    if (sessionNavigationRef.current) return;
     if (profileDefaultsLoading || phase === PHASE.GENERATING) return;
     const text = String(presetText ?? inputValue).trim();
     if (!text) return;
@@ -1604,7 +1633,7 @@ export default function Home() {
         onOpenFocal={() => openProfile(aid)}
         onToggleSidebar={() => persistRail(true)}
         contextOpen={contextOpen}
-        onManageContext={() => setContextOpen(open => !open)}
+        onManageContext={openingSession ? undefined : () => setContextOpen(open => !open)}
         onReturnToGraph={inIframe ? returnToGraph : undefined}
       />
 
@@ -1613,7 +1642,8 @@ export default function Home() {
         savedPeople={savedPeople} choices={contextChoices} onChoices={setContextChoices} onOpenProfile={openProfile} people={contextPeople}
         workingContext={workingContext} attachments={attachedPapers} onClose={() => setContextOpen(false)} />}
 
-      <div className={`workspace ${workspaceClass}`}>
+      {openingSession && <div className="chat-startup-status" role="status">Opening chat…</div>}
+      <div className={`workspace ${workspaceClass}`} hidden={openingSession}>
         <ChatPane
           starters={starters}
           profileName={linked ? authorInfo?.name || "" : ""}

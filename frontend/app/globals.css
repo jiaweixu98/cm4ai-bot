@@ -3797,6 +3797,7 @@ body,
 .session-remove:focus-visible {outline:2px solid var(--matrix-text-2);outline-offset:2px;}
 
 /* Startup stays non-interactive until history and context are restored. */
+.workspace[hidden] { display: none; }
 .chat-startup { display:flex; min-height:100dvh; background:#fff; color:#464759; }
 .chat-startup-sidebar { width:250px; padding:28px 22px; border-right:1px solid #e8e8eb; background:#fafafa; }
 .chat-startup-placeholder { height:14px; margin-top:32px; border-radius:7px; background:#eeeef1; }
