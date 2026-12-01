@@ -55,7 +55,7 @@ export default function MessageBubble({
               {copied ? "Copied" : "Copy"}
             </button>
             {message.role === "user" && (
-              <button type="button" className="msg-action" onClick={() => onRetry(message.content)} aria-label="Retry">
+              <button type="button" className="msg-action" disabled={!onRetry} onClick={() => onRetry(message.content)} aria-label="Retry">
                 <IconRetry />
                 Retry
               </button>

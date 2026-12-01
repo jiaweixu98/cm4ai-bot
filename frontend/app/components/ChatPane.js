@@ -28,6 +28,10 @@ export default function ChatPane({
   onReport,
   citations,
   attachedPapers = [],
+  readingAttachments = false,
+  attachmentNotice = "",
+  onCancelAttachmentReads,
+  onDismissAttachmentNotice,
   onAttachFiles,
   onRemoveAttachment,
   savedPeople = [],
@@ -295,6 +299,35 @@ export default function ChatPane({
     </div>
   );
 
+  const attachmentControls = (
+    <>
+      {readingAttachments && (
+        <div className="attachment-status">
+          <span role="status">Reading attachments… You can send when they’re ready.</span>
+          <button type="button" onClick={onCancelAttachmentReads}>Cancel reading</button>
+        </div>
+      )}
+      {attachmentNotice && (
+        <div className="chat-notice" role="status">
+          <span>{attachmentNotice}</span>
+          <button type="button" onClick={onDismissAttachmentNotice} aria-label="Dismiss attachment notice"><IconClose /></button>
+        </div>
+      )}
+      {attachedPapers.length > 0 && (
+        <div className="attach-chips" aria-label="Attached research context">
+          {attachedPapers.map((paper) => (
+            <span key={paper.id} className="attach-chip" title={paper.filename || paper.title}>
+              <span className="attach-chip-title">{paper.title}</span>
+              <button type="button" className="attach-chip-remove" onClick={() => onRemoveAttachment?.(paper.id)} aria-label={`Remove ${paper.title}`}>
+                <IconClose />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+    </>
+  );
+
   const composer = (landing = false) => (
     <div className={`chat-input-wrapper ${landing ? "landing-composer" : ""}`}>
       {selectedPeople.length > 0 && (
@@ -342,6 +375,7 @@ export default function ChatPane({
           type="file"
           className="sr-only"
           multiple
+          disabled={Boolean(queuedFollowUp)}
           accept=".pdf,.docx,.txt,.md,.markdown,.tex"
           aria-label="Attach research context files"
           onChange={(event) => {
@@ -351,6 +385,7 @@ export default function ChatPane({
         />
         <button
           className="chat-plus-btn chat-attach-btn"
+          disabled={Boolean(queuedFollowUp)}
           onClick={() => fileInputRef.current?.click()}
           type="button"
           aria-label="Attach research context files"
@@ -366,7 +401,7 @@ export default function ChatPane({
         <button
           className="chat-send-btn"
           onClick={() => onSend()}
-          disabled={phase === "generating" || !inputValue.trim()}
+          disabled={readingAttachments || phase === "generating" || !inputValue.trim()}
           aria-label={queueable ? "Queue follow-up" : "Send message"}
           type="button"
         >
@@ -417,18 +452,7 @@ export default function ChatPane({
                 </div>
               </div>
             )}
-            {attachedPapers.length > 0 && (
-              <div className="attach-chips" aria-label="Attached research context">
-                {attachedPapers.map((paper) => (
-                  <span key={paper.id} className="attach-chip" title={paper.filename || paper.title}>
-                    <span className="attach-chip-title">{paper.title}</span>
-                    <button type="button" className="attach-chip-remove" onClick={() => onRemoveAttachment?.(paper.id)} aria-label={`Remove ${paper.title}`}>
-                      <IconClose />
-                    </button>
-                  </span>
-                ))}
-              </div>
-            )}
+            {attachmentControls}
             <p className="starter-heading">Suggested for this chat</p>
             {starters[0]?.basis?.startsWith("Based on ") && <p className="starter-context-basis">{starters[0].basis}</p>}
             <div className="starter-grid">
@@ -465,7 +489,7 @@ export default function ChatPane({
               <MessageBubble
                 message={msg}
                 citations={citations}
-                onRetry={onRetry}
+                onRetry={readingAttachments ? undefined : onRetry}
                 onReport={onReport}
               />
             )}
@@ -497,7 +521,7 @@ export default function ChatPane({
           <div className="prompt-rail">
             <div className="prompt-carousel" aria-label="Suggested prompts">
               {suggestedPrompts.map((prompt) => (
-                <button key={prompt} type="button" className="prompt-chip" disabled={phase === "generating"} onClick={() => onSend(prompt)}>
+                <button key={prompt} type="button" className="prompt-chip" disabled={readingAttachments || phase === "generating"} onClick={() => onSend(prompt)}>
                   {prompt}
                 </button>
               ))}
@@ -534,24 +558,13 @@ export default function ChatPane({
                     Clear people
                   </button>
                 )}
-                <button type="button" className="search-plan-confirm" onClick={onConfirmSearchPlan}>
+                <button type="button" className="search-plan-confirm" disabled={readingAttachments} onClick={onConfirmSearchPlan}>
                   Search
                 </button>
               </div>
             </section>
           )}
-          {attachedPapers.length > 0 && (
-            <div className="attach-chips" aria-label="Attached research context">
-              {attachedPapers.map((paper) => (
-                <span key={paper.id} className="attach-chip" title={paper.filename || paper.title}>
-                  <span className="attach-chip-title">{paper.title}</span>
-                  <button type="button" className="attach-chip-remove" onClick={() => onRemoveAttachment?.(paper.id)} aria-label={`Remove ${paper.title}`}>
-                    <IconClose />
-                  </button>
-                </span>
-              ))}
-            </div>
-          )}
+          {attachmentControls}
           {composer()}
         </div>
       </div>}

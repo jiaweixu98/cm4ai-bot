@@ -88,6 +88,8 @@ export default function Home() {
   const [graphContextPeople, setGraphContextPeople] = useState([]);
   const [graphHandoffPersonId, setGraphHandoffPersonId] = useState(null);
   const [attachedPapers, setAttachedPapers] = useState([]);
+  const [readingAttachments, setReadingAttachments] = useState(false);
+  const [attachmentNotice, setAttachmentNotice] = useState("");
   const [savedSyncNotice, setSavedSyncNotice] = useState("");
   const [profileNotice, setProfileNotice] = useState("");
   const [railOpen, setRailOpen] = useState(true);
@@ -153,13 +155,19 @@ export default function Home() {
   const entryParamsRef = useRef(null);
   const composerGenerationRef = useRef(0);
   const attachmentReadsRef = useRef(new Set());
-  const resetComposer = useCallback(() => {
-    composerGenerationRef.current += 1;
+  const cancelAttachmentReads = useCallback(() => {
     for (const controller of attachmentReadsRef.current) controller.abort();
     attachmentReadsRef.current.clear();
+    setReadingAttachments(false);
+  }, []);
+  const resetComposer = useCallback(() => {
+    composerGenerationRef.current += 1;
+    cancelAttachmentReads();
+    setQueuedFollowUp("");
+    setAttachmentNotice("");
     setAttachedPapers([]);
     setInputValue("");
-  }, []);
+  }, [cancelAttachmentReads]);
   useEffect(() => () => {
     composerGenerationRef.current += 1;
     for (const controller of attachmentReadsRef.current) controller.abort();
@@ -251,7 +259,6 @@ export default function Home() {
     setRerankProgress({ done: 0, total: 0 });
     setExpandedCards({});
     setProfileNotice("");
-    setQueuedFollowUp("");
     setFollowUps([]);
   }, [resetComposer]);
 
@@ -1037,7 +1044,6 @@ export default function Home() {
       searchAbortRef.current = searchController;
       setSearchIntent(activeIntent);
       setRerankError(false);
-      const attachedCount = attachedPapers.length;
       const { candidates: cands } = await searchCandidates({
         aid: linked ? aid : UNLINKED_AID,
         query: currentQuery,
@@ -1069,11 +1075,8 @@ export default function Home() {
           : "";
       addMessage(
         "assistant",
-        attachedCount > 0
-          ? `Researchers for "${currentQuery}". Your one-time attachment${attachedCount === 1 ? "" : "s"} helped frame this request.${teamContext}`
-          : `Researchers for "${currentQuery}".${teamContext}`
+        `Researchers for "${currentQuery}".${teamContext}`
       );
-      setAttachedPapers([]);
       setPhase(PHASE.RERANKING);
       runRerank(nextCandidates, activeIntent);
     } catch (error) {
@@ -1089,7 +1092,6 @@ export default function Home() {
   }, [
     addMessage,
     aid,
-    attachedPapers,
     candidates.length,
     currentQuery,
     researchPlan,
@@ -1102,16 +1104,21 @@ export default function Home() {
 
   const handleConfirmSearchPlan = useCallback(() => {
     if (!currentQuery || phase !== PHASE.AWAITING_CONFIRM) return;
+    if (readingAttachments || attachmentReadsRef.current.size) return;
+    if (attachedPapers.length) {
+      void handleSendRef.current?.("Search this plan using the attached context.");
+      return;
+    }
     addMessage("user", "Search this plan.");
     addMessage("assistant", "Searching now.");
     setPhase(PHASE.SEARCHING);
     void runSearch(intent);
-  }, [addMessage, currentQuery, intent, phase, runSearch]);
+  }, [addMessage, attachedPapers.length, currentQuery, intent, phase, readingAttachments, runSearch]);
 
   const handleSend = async (presetText, requestedIntent) => {
     if (profileDefaultsLoading || phase === PHASE.GENERATING || chatAbortRef.current) return;
     const text = String(presetText ?? inputValue).trim();
-    if (!text) return;
+    if (!text || readingAttachments || attachmentReadsRef.current.size) return;
     let activeIntent = requestedIntent || inferPersonaIntent(text, intent);
     if (activeIntent !== intent) {
       setIntent(activeIntent);
@@ -1122,6 +1129,7 @@ export default function Home() {
       return;
     }
     setInputValue("");
+    setAttachmentNotice("");
     addMessage("user", text);
     setPriorInputs((prev) => [...prev.slice(-199), text]);
 
@@ -1178,10 +1186,10 @@ export default function Home() {
         setResearchPlan(result.research_plan);
       }
 
+      if (!result.recovered) {
+        setAttachedPapers(current => current.filter(paper => !submittedAttachmentIds.has(paper.id)));
+      }
       if (result.action === "agent") {
-        if (!result.recovered) {
-          setAttachedPapers(current => current.filter(paper => !submittedAttachmentIds.has(paper.id)));
-        }
         if (result.explore_filters) setExploreFilters(result.explore_filters);
         else if (result.result_update !== "keep") setExploreFilters(null);
         setAgentStatus("");
@@ -1293,12 +1301,12 @@ export default function Home() {
   handleSendRef.current = handleSend;
 
   useEffect(() => {
-    if (!queuedFollowUp) return;
+    if (!queuedFollowUp || readingAttachments || attachmentReadsRef.current.size) return;
     if (phase === PHASE.GENERATING || phase === PHASE.SEARCHING || phase === PHASE.RERANKING) return;
     const text = queuedFollowUp;
     setQueuedFollowUp("");
     void handleSendRef.current?.(text);
-  }, [phase, queuedFollowUp]);
+  }, [phase, queuedFollowUp, readingAttachments]);
 
   const isLoading = profileDefaultsLoading || phase === PHASE.GENERATING || phase === PHASE.SEARCHING || phase === PHASE.RERANKING;
   const canStop = isLoading && !profileDefaultsLoading;
@@ -1372,16 +1380,20 @@ export default function Home() {
     const generation = composerGenerationRef.current;
     const controller = new AbortController();
     attachmentReadsRef.current.add(controller);
+    setReadingAttachments(true);
+    setAttachmentNotice("");
     let result;
     try {
       result = await readAttachedFiles(fileList, attachedPapers.length, controller.signal);
-    } catch (error) {
-      if (error?.name !== "AbortError" && generation === composerGenerationRef.current) {
-        setProfileNotice("Could not read the attachment. Please retry.");
+    } catch {
+      if (!controller.signal.aborted && generation === composerGenerationRef.current) {
+        setAttachmentNotice("Could not read the attachment. Please retry.");
       }
       return;
     } finally {
-      attachmentReadsRef.current.delete(controller);
+      if (attachmentReadsRef.current.delete(controller)) {
+        setReadingAttachments(attachmentReadsRef.current.size > 0);
+      }
     }
     if (controller.signal.aborted || generation !== composerGenerationRef.current) return;
     const { attached, skippedType, skippedSize, failedRead } = result;
@@ -1391,8 +1403,8 @@ export default function Home() {
     const notices = [];
     const skipped = skippedType + skippedSize;
     if (skipped > 0) notices.push(`Skipped ${skipped} file${skipped === 1 ? "" : "s"}: use PDF or Word under 10 MB, or .txt, .md or .tex under 200 KB.`);
-    if (failedRead > 0) notices.push(`Could not read ${failedRead} file${failedRead === 1 ? "" : "s"}. The upload or text extraction failed; retry or attach a text version.`);
-    if (notices.length) setProfileNotice(notices.join(" "));
+    if (failedRead > 0) notices.push(`Could not read ${failedRead} file${failedRead === 1 ? "" : "s"}. Try again, attach a text version, or send without it.`);
+    if (notices.length) setAttachmentNotice(notices.join(" "));
 
   }, [attachedPapers.length]);
 
@@ -1629,6 +1641,10 @@ export default function Home() {
           inputValue={inputValue}
           setInputValue={setInputValue}
           attachedPapers={attachedPapers}
+          readingAttachments={readingAttachments}
+          attachmentNotice={attachmentNotice}
+          onCancelAttachmentReads={cancelAttachmentReads}
+          onDismissAttachmentNotice={() => setAttachmentNotice("")}
           onAttachFiles={handleAttachFiles}
           onRemoveAttachment={removeAttachment}
           savedPeople={savedPeople}
