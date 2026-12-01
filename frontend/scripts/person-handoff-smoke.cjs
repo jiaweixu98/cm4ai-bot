@@ -1,52 +1,99 @@
-// Exercise the actual startup effect without a browser or live model calls.
-const fs = require('node:fs');
-const vm = require('node:vm');
+// Exercise the public Graph handoff URL, startup retry and outgoing Chat context.
 const assert = require('node:assert/strict');
-const {createRequire} = require('node:module');
-const root=require('node:path').resolve(__dirname, '..');
-const req=createRequire(root+'/package.json');
-const parser=req('next/dist/compiled/babel/parser');
-const source=fs.readFileSync(process.argv[2] || root+'/app/page.js','utf8');
-const ast=parser.parse(source,{sourceType:'module',plugins:['jsx']});
-const home=ast.program.body.find(n=>n.type==='ExportDefaultDeclaration').declaration;
-const effect=home.body.body.find(n=>n.type==='ExpressionStatement' && n.expression.callee?.name==='useEffect' && n.expression.arguments[1]?.elements?.some(e=>e.name==='applySessionSnapshot')).expression.arguments[0];
-const effectSource=source.slice(effect.start,effect.end);
-const flush=()=>new Promise(r=>setImmediate(r));
-async function scenario({replay=false,token=false,historyFail=false,personFail=false,handoff=true,fresh=false}={}) {
- const state={}; const queued=[]; let restores=0;
- const search=handoff?'?embedded=1&handoff=person&context_person_id=5089373684&fresh=1':fresh?'?intent=mentor&fresh=1':'?intent=collaborator';
- const window={location:{search,pathname:'/',hash:''},
-   sessionStorage:{getItem:()=>token?'test-token':'',setItem(){}},
-   history:{replaceState(a,b,url){window.location.search=new URL(url,'http://test.local').search}},clearTimeout(){}};
- const setters=Object.fromEntries([...effectSource.matchAll(/\b(set[A-Z]\w+)\(/g)].map(m=>[m[1],v=>state[m[1]]=v]));
- const sandbox={...setters,window,URLSearchParams,Number,String,Array,Promise,Date,
-   console:{error(){}},SESSION_TOKEN_STORAGE_KEY:'test',UNLINKED_AID:'unlinked',entryParamsRef:{current:null},
-   sessionBootstrappedRef:{current:false},sessionSaveTimerRef:{current:null},
-   parseAidParam:v=>/^\d+$/.test(v||'')?v:'unlinked',parsePersonaIntent:v=>v==='mentor'?'mentor':'collaborator',inBridgeIframe:()=>true,
-   fetchAuthor:()=>new Promise((resolve,reject)=>queued.push(()=>personFail?reject(new Error('unavailable')):resolve({name:'Trey Ideker',affiliation:'UC San Diego',papers:[]}))),
-   resetWorkflowState(){state.setContextPersonIds=[];state.setGraphHandoffPersonId=null;state.setProfileNotice='';state.setMessages=[]},
-   applySessionSnapshot(session){restores++;state.setGraphContextPeople=[];state.setContextPersonIds=[];state.setGraphHandoffPersonId=null;state.setMessages=['Old chat']},
-   listChatSessions:async()=>{if(historyFail)throw new Error('History unavailable');return {sessions:[{id:'old',intent:'collaborator',last_message_at:'2026-01-01'}]}},
-   getChatSession:async()=>({session:{id:'old'}}),
- };
- vm.createContext(sandbox);
- const initialize=vm.runInContext(`(${effectSource})`,sandbox);
- const cleanup=initialize();
- if(replay){cleanup();initialize()}
- queued.forEach(resolve=>resolve()); await flush();await flush();
- if(personFail){assert.match(state.setProfileNotice,/could not be loaded/);assert.equal(state.setContextPersonIds.length,0)}
- else if(handoff){
-   assert.equal(state.setGraphContextPeople?.[0]?.name,'Trey Ideker','handoff retains the named person');
-   assert.deepEqual(Array.from(state.setContextPersonIds),[5089373684]);
-   assert.equal(state.setGraphHandoffPersonId,5089373684);
-   assert.equal(state.setInputValue,'');
-   assert.equal(restores,0,'graph handoff starts a fresh conversation');
- } else if(fresh){assert.equal(restores,0,'fresh graph entry starts a blank conversation')}
- else {assert.equal(restores,1,'ordinary direct entry still restores history')}
- assert.equal(state.setUiReady,true);
- assert(!window.location.search.includes('context_person_id'));
+const {chromium} = require('playwright');
+const base = process.env.CHAT_SMOKE_BASE || 'http://127.0.0.1:3100';
+const person = {author_id: '5089373684', name: 'Handoff Researcher', affiliation: 'Example Institute'};
+const saved = {id: 'saved', title: 'Earlier conversation', intent: 'collaborator', revision: 1,
+  focal_author_id: 'unlinked', messages: [{role: 'user', content: 'Earlier question'}], state: {intent: 'collaborator'}};
+
+async function run(browser, {signedIn = false, handoff = true, fresh = true, failure = null, planIntent = null}) {
+  const context = await browser.newContext();
+  try {
+    const page = await context.newPage();
+    page.setDefaultTimeout(6000);
+    if (signedIn) await page.addInitScript(() => sessionStorage.setItem('matrix_user_token','test-user'));
+    let fail = failure, detailReads = 0, submitted, searchBody;
+    const mentor = planIntent === 'mentor';
+    const study = mentor ? 'Learn federated clinical analysis' : 'Validate a clinical model';
+    const plan = {schema_version:'research-fit-v1',question:study, intent:planIntent,
+      fields:{topic:['clinical data'], method:['federated analysis'],population:[],setting:['clinical sites'],
+        evidence_stage:mentor ? [] : ['validation'],needed_capability:[study],constraints:[]},
+      context:{team_author_ids:mentor ? [] : [person.author_id],selected_work_ids:[],exclude_recorded_direct_coauthors:!mentor},
+      scope:mentor ? 'bridge2ai' : 'all',affiliation_filters:[],retrieval_query:study,status:'ready',
+      clarification_question:null,clarification_options:[]};
+    await context.route('**/api/**', async route => {
+      const req = route.request(), path = new URL(req.url()).pathname;
+      let json = {topics: [], people: []};
+      if (path === '/api/author/' + person.author_id) {
+        if (fail === 'person') return route.fulfill({status:503,json:{}});
+        if (fail === 'missing') return route.fulfill({status:404,json:{}});
+        json = person;
+      } else if (path === '/api/chat-sessions' && req.method() === 'GET') {
+        if (fail === 'history') return route.fulfill({status:503,json:{}});
+        json = {sessions:[saved]};
+      } else if (path === '/api/chat-sessions/saved' && req.method() === 'GET') {
+        detailReads++;
+        json = {session:saved};
+      } else if (path.startsWith('/api/chat-sessions') && ['POST','PUT'].includes(req.method())) {
+        json = {session:{...req.postDataJSON(),id:'fresh-chat',revision:1}};
+      } else if (path === '/api/chat-lite') {
+        submitted = req.postDataJSON();
+        json = planIntent ? {action:'search',query:study,research_plan:plan}
+                          : {action:'agent',result_update:'keep',reply:'Received the test message.'};
+      } else if (path === '/api/search-people') {
+        searchBody = req.postDataJSON();
+        json = {candidates:[]};
+      }
+      await route.fulfill({json});
+    });
+    const params = new URLSearchParams({embedded:'1',aid:'unlinked',intent:'collaborator'});
+    if (fresh) params.set('fresh','1');
+    if (handoff) { params.set('handoff','person'); params.set('context_person_id',person.author_id); }
+    await page.goto(base + '/?' + params);
+    if (failure === 'person' || failure === 'history') {
+      const retry = page.getByRole('button',{name:'Retry loading'});
+      await retry.waitFor();
+      assert.equal(new URL(page.url()).searchParams.has('context_person_id'),false);
+      fail = null;
+      await retry.click(); // Replays startup after the handoff parameters have been removed.
+    }
+    const composer = page.getByLabel('Describe the research help you need');
+    await composer.waitFor();
+    assert.equal(await composer.inputValue(),'');
+    const selected = page.getByRole('button',{name:'Remove Handoff Researcher from this chat'});
+    if (handoff && failure !== 'missing') await selected.waitFor();
+    else assert.equal(await selected.count(),0);
+    if (failure === 'missing') await page.getByText(/selected researcher could not be loaded/).waitFor();
+    if (signedIn && !handoff && !fresh) await page.getByText('Earlier question',{exact:true}).waitFor();
+    assert.equal(detailReads, signedIn && !handoff && !fresh ? 1 : 0);
+    assert.equal(new URL(page.url()).searchParams.has('context_person_id'),false);
+    const question = planIntent ? (mentor ? 'Find a mentor for federated clinical analysis.' : 'Find a collaborator for clinical model validation.')
+                                : 'Discuss the people selected in this conversation.';
+    await composer.fill(question);
+    await page.getByRole('button',{name:'Send message',exact:true}).click();
+    if (planIntent) {
+      await page.getByRole('button',{name:'Search',exact:true}).click();
+      await page.getByText('No researchers found for that topic.',{exact:true}).waitFor();
+      assert.deepEqual(searchBody.research_plan,plan);
+      assert.equal(searchBody.bridge2ai_only,mentor);
+      assert.equal(searchBody.outside_network,!mentor);
+      assert.deepEqual(searchBody.team_member_ids,mentor ? [] : [person.author_id]);
+      assert.equal(Object.hasOwn(searchBody,'representative_titles'),false);
+    } else {
+      await page.getByText('Received the test message.',{exact:true}).waitFor();
+    }
+    assert.deepEqual(submitted.context_person_ids, handoff && failure !== 'missing' ? [person.author_id] : []);
+  } finally { await context.close(); }
 }
-(async()=>{
- for(const test of [{replay:true},{token:true,replay:true},{token:true,historyFail:true},{personFail:true},{token:true,handoff:false},{token:true,handoff:false,fresh:true}])await scenario(test);
- console.log('PASS: repeated initialization, authenticated handoff, graph-fresh entry, history failure, missing person, and ordinary history restoration.');
-})().catch(e=>{console.error(e.message);process.exitCode=1});
+
+(async () => {
+  const browser = await chromium.launch({channel:process.env.CHAT_SMOKE_CHANNEL || 'chrome'});
+  try {
+    for (const options of [{},{signedIn:true},{signedIn:true,failure:'history'},{failure:'person'},
+                           {failure:'missing'},{signedIn:true,handoff:false},{signedIn:true,handoff:false,fresh:false},
+                           {signedIn:true,planIntent:'mentor'},{signedIn:true,planIntent:'collaborator'}]) {
+      await run(browser, options);
+    }
+    console.log('PASS guest/signed-in person handoff, startup replay after history/person outages, 404, fresh entry, ordinary restore, outgoing context and explicit mentor/team search plan payloads.');
+  } finally { await browser.close(); }
+})().catch(error=>{console.error(error);process.exitCode=1;});
