@@ -33,8 +33,8 @@ This first pass reviewed the active Chat startup/handoff, composer, history pers
 
 - Catalog-only Graph authors are covered by issue #43 below. The remaining curated-to-indexed merge mapping limit is recorded explicitly.
 - [30](https://github.com/jiaweixu98/cm4ai-bot/issues/30) remains: the shared inference queue and per-model timeout do not establish an end-to-end latency bound. It requires queue/cancellation and mixed-workload evaluation, not an arbitrary increase to the concurrency limit.
-- Real external Google/ORCID login, live provider errors, real model recommendations, full production-data retrieval performance, and a final independent review are separate gates. No production-ready claim is made from fixture UI tests alone.
-- The iframe bridge currently accepts a referrer-derived parent origin and posts to `*`. Its trust contract needs defensive review with the graph integration; no adversarial traffic was sent.
+- External OAuth, live model recommendations and production capacity remain outside these isolated checks. The independent reviews are recorded below. No production-ready claim is made from fixture UI tests alone.
+- The embedded Chat origin contract identified in the first review was resolved under [#49](https://github.com/jiaweixu98/cm4ai-bot/issues/49).
 
 ## Curated profile context (separate feature branch)
 
@@ -78,3 +78,8 @@ The second independent reviewer passed all six workflows for both a Google devel
 Both final cache changes received independent review. For the unused-provider-key fix, four independent ResearchTools instances now share one 1,089-byte result and one computation; the reviewer reran three provider-key regressions plus 54 catalog/discovery tests. Institution/geography providers remain isolated when relevant.
 
 After restarting only the isolated loopback backend with the offline model configuration, an 11-request read check passed, including 10 concurrent reads: health, indexed author summary/details, curated author details/publications, and four identical coauthor queries. The first coauthor read took 926 ms, repeated mixed reads 405–407 ms, and health 3.5 ms on this local machine. All repeated coauthor results were equal; indexed papers and both curated papers remained available. No model calls or data writes occurred. These timings are a local mixed-read smoke test, not a production capacity claim. No production deployment or main-branch merge was performed.
+
+
+## Graph and Chat integration
+
+The deployed graph points to a same-site `/matrix` URL. The revised Chat integration sends messages to the exact parent graph origin. Standalone Chat still reads its current account, and separate-origin installations can supply the graph origin when they build the frontend. Tests cover same-origin operation, a configured cross-origin graph and local development. All 11 frontend regression scripts and the Next production build pass with this change. [Feature branch](https://github.com/jiaweixu98/cm4ai-bot/tree/codex/graph-chat-message-origin-20261201)
