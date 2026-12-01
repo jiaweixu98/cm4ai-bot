@@ -70,3 +70,11 @@ The earlier catalog wrapper fix was independently verified with 54 catalog/disco
 ## Independent graph cross-review
 
 Against the modern-framework Graph preview on loopback port 4182 with a development Google identity from 4181, this reviewer independently verified the three map category controls, Google-only research-interest entry, and actual neighborhood discovery. Biomedical Text Mining and Ontologies returned 3,367 researchers across pages; a named result opened real profile/publication content, then closed back to the result list at 390px without overflow or runtime errors. Screenshots confirmed that unchecking dataset nodes removed the dataset markers. The separate default-visibility predicate regression passed for 2025/2026, older and undated researchers plus category/coauthor/neighborhood filters. This is local application behavior, not external OAuth or a production load result.
+
+## Final independent checks and local service read test
+
+The second independent reviewer passed all six workflows for both a Google development identity and an ORCID-linked curated-author fixture, on desktop and mobile. Model replies remained controlled fixtures, while catalog/publication selection and Graph-to-Chat navigation used the local services. They also verified the revised card descriptions at 1366/390px and explicit selected/empty/all context behavior.
+
+Both final cache changes received independent review. For the unused-provider-key fix, four independent ResearchTools instances now share one 1,089-byte result and one computation; the reviewer reran three provider-key regressions plus 54 catalog/discovery tests. Institution/geography providers remain isolated when relevant.
+
+After restarting only the isolated loopback backend with the offline model configuration, an 11-request read check passed, including 10 concurrent reads: health, indexed author summary/details, curated author details/publications, and four identical coauthor queries. The first coauthor read took 926 ms, repeated mixed reads 405–407 ms, and health 3.5 ms on this local machine. All repeated coauthor results were equal; indexed papers and both curated papers remained available. No model calls or data writes occurred. These timings are a local mixed-read smoke test, not a production capacity claim. No production deployment or main-branch merge was performed.
