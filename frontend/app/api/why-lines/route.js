@@ -1,4 +1,4 @@
-import { chatBackendUrl } from "../../../server/chatBackend.mjs";
+import { chatBackendUrl } from "../../../server/upstreams.mjs";
 import { fallbackNote, validateNotes } from '../../lib/matchNotes.mjs';
 
 const BACKEND = chatBackendUrl();

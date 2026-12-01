@@ -1,4 +1,4 @@
-import { chatBackendUrl } from "./server/chatBackend.mjs";
+import { chatBackendUrl, graphBackendUrl } from "./server/upstreams.mjs";
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
@@ -7,7 +7,7 @@ const nextConfig = {
   // Same-origin /api on :3100, forwarded to the already-loaded local backend.
   async rewrites() {
     const backendUrl = chatBackendUrl();
-    const graphUrl = (process.env.GRAPH_BACKEND_URL || "http://127.0.0.1:4173").replace(/\/$/, "");
+    const graphUrl = graphBackendUrl();
     // Account handlers (including dynamic researcher IDs) must run before the
     // generic backend proxy. Array rewrites run before dynamic filesystem routes.
     return {fallback:[

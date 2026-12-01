@@ -1,4 +1,4 @@
-import { chatBackendUrl } from "../../../server/chatBackend.mjs";
+import { chatBackendUrl } from "../../../server/upstreams.mjs";
 const BACKEND = chatBackendUrl();
 
 export async function POST(request) {
