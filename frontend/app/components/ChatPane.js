@@ -31,7 +31,6 @@ export default function ChatPane({
   onStop,
   onRetry,
   onReport,
-  citations,
   attachedPapers = [],
   readingAttachments = false,
   attachmentNotice = "",
@@ -501,7 +500,6 @@ export default function ChatPane({
             {(msg.content || !msg.hasResults) && (
               <MessageBubble
                 message={msg}
-                citations={citations}
                 onRetry={readingAttachments ? undefined : onRetry}
                 onReport={onReport}
               />
