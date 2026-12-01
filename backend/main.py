@@ -19,7 +19,6 @@ from collections import deque
 from contextlib import asynccontextmanager
 from typing import Any, List, Literal, Tuple
 from urllib import error as urllib_error
-from urllib import parse as urllib_parse
 from urllib import request as urllib_request
 
 import numpy as np
@@ -45,6 +44,7 @@ from data_loader import (
     load_publication_counts,
 )
 import attachments
+from bridge_metadata import BridgeMetadataClient, BridgeMetadataUnavailable
 from paper_library import title_key, PublicationDecisionsUnavailable
 from research_tools import library_paper, ResearchTools
 from retriever import Retriever
@@ -86,9 +86,7 @@ BRIDGE_INTERNAL_API_TOKEN = os.environ.get("BRIDGE_INTERNAL_API_TOKEN", "").stri
 MAX_ACTIVE_LLM_REQUESTS = max(1, int(os.environ.get("MAX_ACTIVE_LLM_REQUESTS", "3")))
 LLM_SLOT_WAIT_SECONDS = max(0.1, float(os.environ.get("LLM_SLOT_WAIT_SECONDS", "1.5")))
 _llm_request_slots = asyncio.Semaphore(MAX_ACTIVE_LLM_REQUESTS)
-_catalog_author_cache: dict[str, tuple[float, dict | None]] = {}
-_bridge_collaborator_cache: dict[str, tuple[float, list[str]]] = {}
-_CATALOG_CACHE_TTL_SECONDS = 60.0
+_bridge_metadata = BridgeMetadataClient(BRIDGE_CATALOG_API_URL, BRIDGE_COLLABORATORS_API_URL)
 _author_name_index: list[tuple[str, str, str, str, bool]] | None = None
 
 
@@ -195,6 +193,11 @@ app = FastAPI(title="CM4AI Bot API", lifespan=lifespan)
 @app.exception_handler(PublicationDecisionsUnavailable)
 async def unavailable_publication_decisions(_request: Request, _error: PublicationDecisionsUnavailable):
     return JSONResponse(status_code=503, content={"detail": "Publication corrections are temporarily unavailable"})
+
+@app.exception_handler(BridgeMetadataUnavailable)
+async def unavailable_graph_metadata(_request: Request, _error: BridgeMetadataUnavailable):
+    return JSONResponse(status_code=503, content={"detail": "Graph metadata is temporarily unavailable. Please retry."})
+
 
 # In production, restrict to your Vercel domain; "*" kept for dev convenience
 _ALLOWED_ORIGINS = [
@@ -603,38 +606,6 @@ def _draft_research_plan(
     return _fallback_research_plan(question, intent, context_person_ids, fallback_query)
 
 
-def _catalog_cache_get(author_id: str) -> dict | None | object:
-    cached = _catalog_author_cache.get(str(author_id))
-    if not cached:
-        return ...
-    ts, payload = cached
-    if (time.time() - ts) > _CATALOG_CACHE_TTL_SECONDS:
-        _catalog_author_cache.pop(str(author_id), None)
-        return ...
-    return payload
-
-
-def _catalog_cache_put(author_id: str, payload: dict | None) -> dict | None:
-    _catalog_author_cache[str(author_id)] = (time.time(), payload)
-    return payload
-
-
-def _bridge_collaborator_cache_get(author_id: str) -> list[str] | object:
-    cached = _bridge_collaborator_cache.get(str(author_id))
-    if not cached:
-        return ...
-    ts, payload = cached
-    if (time.time() - ts) > _CATALOG_CACHE_TTL_SECONDS:
-        _bridge_collaborator_cache.pop(str(author_id), None)
-        return ...
-    return payload
-
-
-def _bridge_collaborator_cache_put(author_id: str, payload: list[str]) -> list[str]:
-    _bridge_collaborator_cache[str(author_id)] = (time.time(), payload)
-    return payload
-
-
 def _require_matrix_session_identity(request: Request) -> dict[str, str]:
     token = request.headers.get("x-matrix-user-token", "").strip()
     identity = validate_matrix_user_token(token)
@@ -805,52 +776,11 @@ def _log_matrix_search(request: Request, req, payload: dict | None, started: flo
 
 
 def _get_bridge_direct_collaborators(author_id: str) -> list[str]:
-    cached = _bridge_collaborator_cache_get(author_id)
-    if cached is not ...:
-        return cached
-    base = BRIDGE_COLLABORATORS_API_URL.rstrip("/")
-    url = f"{base}/{urllib_parse.quote(str(author_id), safe='')}"
-    headers = {"Accept": "application/json"}
-    req = urllib_request.Request(url, headers=headers, method="GET")
-    try:
-        with urllib_request.urlopen(req, timeout=6) as resp:
-            payload = json.loads(resp.read().decode("utf-8"))
-            collaborator_ids = [
-                str(collaborator_id)
-                for collaborator_id in (payload.get("collaborators") or [])
-                if str(collaborator_id).strip()
-            ]
-            return _bridge_collaborator_cache_put(author_id, collaborator_ids)
-    except urllib_error.HTTPError as exc:
-        if exc.code == 404:
-            return _bridge_collaborator_cache_put(author_id, [])
-        logger.warning("Bridge collaborator lookup failed for %s: %s", author_id, exc)
-        return _bridge_collaborator_cache_put(author_id, [])
-    except Exception as exc:
-        logger.warning("Bridge collaborator lookup error for %s: %s", author_id, exc)
-        return _bridge_collaborator_cache_put(author_id, [])
+    return _bridge_metadata.direct_collaborators(author_id)
 
 
 def _get_catalog_author(author_id: str) -> dict | None:
-    cached = _catalog_cache_get(author_id)
-    if cached is not ...:
-        return cached
-    base = BRIDGE_CATALOG_API_URL.rstrip("/")
-    url = f"{base}/authors/{urllib_parse.quote(str(author_id), safe='')}"
-    headers = {"Accept": "application/json"}
-    req = urllib_request.Request(url, headers=headers, method="GET")
-    try:
-        with urllib_request.urlopen(req, timeout=6) as resp:
-            payload = json.loads(resp.read().decode("utf-8"))
-            return _catalog_cache_put(author_id, payload)
-    except urllib_error.HTTPError as exc:
-        if exc.code == 404:
-            return _catalog_cache_put(author_id, None)
-        logger.warning("Catalog lookup failed for %s: %s", author_id, exc)
-        return _catalog_cache_put(author_id, None)
-    except Exception as exc:
-        logger.warning("Catalog lookup error for %s: %s", author_id, exc)
-        return _catalog_cache_put(author_id, None)
+    return _bridge_metadata.author(author_id)
 
 
 def _build_catalog_user_background(author: dict) -> str:
