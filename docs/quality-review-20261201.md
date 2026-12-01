@@ -46,3 +46,9 @@ Independent catalog review identified an alias edge case: Graph can return a dif
 ## Narrow-screen context button
 
 [44](https://github.com/jiaweixu98/cm4ai-bot/issues/44), branch `codex/mobile-context-button-20261201`: limit icon-only mobile styling to the Back to graph action so the text-only Manage context action remains visible. `review-mobile-context-smoke.cjs` passed in actual Chrome at 320, 390 and 640px against the local Next development server, checking readable visible text, accessible name, width, drawer opening and Escape/aria-expanded. Production-build visual review follows with the complete feature stack.
+
+## Explicit publication scope controls
+
+[45](https://github.com/jiaweixu98/cm4ai-bot/issues/45), branch `codex/context-publication-scope-20261201`: expose All matching publications and Only the papers I choose as separate radio modes. The drawer explains the affiliation filter, eight-paper limit, and explicit zero selection. These controls apply to the user's profile publications, not to papers of added people or external literature. Request/history semantics are unchanged.
+
+`review-context-scope-smoke.cjs` passed in actual Chrome at 390 and 1280px against local fixture APIs: initial all mode, explicit zero/selected request, cap at eight, removing all without broadening, explicit reset to all, and automatic selected mode after choosing one paper. `review-mobile-context-smoke.cjs` also passed at 320/390/640px. Independent visual review follows on the production build.

@@ -3813,3 +3813,19 @@ body,
 .chat-startup-composer textarea { flex:1; min-width:0; border:0; resize:none; background:white; font:inherit; }
 .chat-startup-composer button { border:0; border-radius:12px; padding:8px 18px; color:#92939d; background:#f2f2f5; }
 @media(max-width:700px) { .chat-startup-sidebar { display:none; } }
+
+/* Publication scope is independent from choosing individual papers. */
+.context-publication-scope {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.context-publication-scope label {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 10px 0;
+  font-size: 0.85rem;
+}
+.context-publication-scope input { flex: 0 0 auto; margin-top: 3px; }
