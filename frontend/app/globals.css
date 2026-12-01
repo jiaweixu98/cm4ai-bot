@@ -3121,14 +3121,12 @@ body,
 }
 
 .starter-prompt {
-  display: -webkit-box;
+  display: block;
   margin-top: 5px;
-  overflow: hidden;
+  overflow-wrap: anywhere;
   color: #777b86;
   font-size: 0.72rem;
   line-height: 1.36;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
 }
 
 .chat-input-container {

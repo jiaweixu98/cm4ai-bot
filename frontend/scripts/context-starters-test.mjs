@@ -34,3 +34,11 @@ console.log('PASS scientific editable examples, opted-in interests, selected per
 const labels=['Find a mentor','Build a team','Find a niche','Explore','Collaborate','Promote'];
 for (const options of [{},{choices:{personalContext}},{linked:true,profileName:'Author'},{choices:{publicationScope:'selected',selectedPapers:[]}}]) assert.deepEqual(contextStarters(options).map(s=>s.label),labels);
 console.log('PASS all six workflows retained for empty, personalized, linked and empty-publication accounts');
+
+const longInterest='Genomic research '.repeat(70);
+const longStarters=contextStarters({choices:{personalContext:{interests:longInterest,useInterests:true}}});
+assert.deepEqual(longStarters.map(s=>s.description),contextStarters().map(s=>s.description));
+assert.equal(new Set(longStarters.map(s=>s.description)).size,6);
+assert.ok(longStarters.every(s=>s.description.length<=90 && s.description.endsWith('.')));
+assert.match(longStarters[0].prompt,/Genomic research/);
+console.log('PASS concise complete workflow descriptions stay distinct from personalized editable prompts');

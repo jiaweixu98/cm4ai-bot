@@ -56,3 +56,7 @@ Independent catalog review identified an alias edge case: Graph can return a dif
 ## Combined feature-stack verification
 
 The common `codex/quality-review-20261201` branch includes the separately retained catalog, mobile-button and scope-control branches. All **198** backend tests pass against the disposable database, all **10** frontend `*-test.mjs` scripts pass, and the Next production build passes. Against the refreshed production-mode local frontend on port 3100, all three browser suites pass: 18 six-scenario opening flows across guest/Google-unlinked/ORCID-linked fixtures, mobile button checks at 320/390/640px, and scope-mode interactions at 390/1280px. Browser/model/account fixtures are not external OAuth or live model-quality validation.
+
+## Readable starter descriptions
+
+Independent visual review found [46](https://github.com/jiaweixu98/cm4ai-bot/issues/46): the six long prompt previews were clipped to two lines. Branch `codex/readable-starter-descriptions-20261201` gives each workflow a short, complete description and removes text clipping. Clicking still inserts the full personalized, editable prompt. Chrome checks at 390/1366px verify all six descriptions fit, with unset and long research interests, and that personalized content remains in the composer. This changes the card explanation, not the six workflows or prompt generation.

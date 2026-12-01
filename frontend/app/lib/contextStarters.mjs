@@ -1,3 +1,12 @@
+const WORKFLOW_DESCRIPTIONS = {
+  'Find a mentor': 'Find researchers and papers to learn from.',
+  'Build a team': 'Identify complementary expertise for your team.',
+  'Find a niche': 'Explore research directions that connect your interests.',
+  Explore: 'Find recorded coauthors and the papers they share.',
+  Collaborate: 'Find Bridge2AI researchers with relevant expertise.',
+  Promote: 'Find a research audience for a paper or abstract.',
+};
+
 // Editable researcher questions. Evidence and selection rules travel in context_choices,
 // context_person_ids and the linked viewer ID, never as appended prompt instructions.
 export function contextStarters({ choices = {}, people = [], personIds = [], linked = false, profileName = '' } = {}) {
@@ -37,7 +46,7 @@ export function contextStarters({ choices = {}, people = [], personIds = [], lin
       : interests ? `I'm proposing a paper on ${interests}. Who would be a relevant research audience? Please suggest up to four researchers.`
       : "Help me find a relevant research audience for a paper. Which paper or abstract should I share?"],
   ];
-  return workflows.map(([label,intent,icon,prompt]) => ({label,intent,icon,basis:label === 'Explore'
+  return workflows.map(([label,intent,icon,prompt]) => ({label,intent,icon,description:WORKFLOW_DESCRIPTIONS[label],basis:label === 'Explore'
     ? linked ? `For ${String(profileName || 'your linked profile').slice(0, 120)}` : selectedPeople.length ? 'With your selected researchers' : 'Choose a researcher'
     : label === 'Promote' && papers.length ? 'With your selected paper' : basis,prompt}));
 }

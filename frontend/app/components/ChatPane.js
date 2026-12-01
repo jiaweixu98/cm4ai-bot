@@ -449,7 +449,7 @@ export default function ChatPane({
                   </span>
                   <span className="starter-copy">
                     <span className="starter-label">{starter.label}</span>
-                    <span className="starter-prompt">{starter.prompt}</span>
+                    <span className="starter-prompt">{starter.description || starter.prompt}</span>
                   </span>
                 </button>
               ))}
