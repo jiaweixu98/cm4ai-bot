@@ -10,7 +10,7 @@ import logging
 
 import numpy as np
 import networkx as nx
-from tkg_publications import resolve_snapshot
+from tkg_publications import configured_snapshot
 
 logger = logging.getLogger(__name__)
 
@@ -19,7 +19,7 @@ _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CACHE_DIR = os.environ.get("CACHE_DIR") or os.path.join(_PROJECT_ROOT, "tmp", "matrix_cache")
 os.makedirs(CACHE_DIR, exist_ok=True)
 
-LOCAL_DATA_DIR = resolve_snapshot(os.environ.get("LOCAL_DATA_DIR") or os.path.join(_PROJECT_ROOT, "data"))
+LOCAL_DATA_DIR = configured_snapshot()
 
 
 # ---------- singletons ----------

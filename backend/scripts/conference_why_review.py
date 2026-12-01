@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from dotenv import load_dotenv
 from openai import OpenAI
-from tkg_publications import resolve_snapshot
+from tkg_publications import configured_snapshot
 
 load_dotenv(ROOT / '.env')
 OUTPUT = Path(os.environ.get('REVIEW_OUTPUT', '/tmp/conference-review-20261016'))
@@ -25,7 +25,7 @@ assignment = next(n for n in tree.body if isinstance(n, ast.Assign)
                   and any(isinstance(t, ast.Name) and t.id == 'INSTRUCTIONS' for t in n.targets))
 updated = assignment.value.func.value.value.split('# Output\n', 1)[1].split('- shortlist_kind:', 1)[0]
 guidance = {'baseline':(OUTPUT / 'baseline-why-instructions.txt').read_text(), 'proposed':updated}
-data = Path(resolve_snapshot(os.environ.get('LOCAL_DATA_DIR', str(ROOT.parent / 'data'))))
+data = Path(configured_snapshot())
 catalog = sqlite3.connect(f'file:{data / "papers.sqlite"}?mode=ro', uri=True)
 catalog.row_factory = sqlite3.Row
 client = OpenAI(timeout=60, max_retries=1)

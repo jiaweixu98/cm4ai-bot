@@ -24,7 +24,9 @@ class ReleaseTests(unittest.TestCase):
             def paths(cache, data):
                 env = dict(os.environ, CACHE_DIR=cache, LOCAL_DATA_DIR=data)
                 output = subprocess.check_output(
-                    [sys.executable, "-c", "import data_loader as d,json; print(json.dumps([d.CACHE_DIR,d.LOCAL_DATA_DIR]))"],
+                    [sys.executable, "-c", "import data_loader as d,json,tkg_publications as t; "
+                     "assert d.LOCAL_DATA_DIR == t.configured_snapshot(); "
+                     "print(json.dumps([d.CACHE_DIR,d.LOCAL_DATA_DIR]))"],
                     cwd=backend, env=env, text=True,
                 )
                 return list(map(Path, json.loads(output)))
