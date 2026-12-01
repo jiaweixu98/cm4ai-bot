@@ -15,6 +15,7 @@ import {
   submitErrorReport,
 } from "./lib/api";
 import { loadResearchContext, EMPTY_RESEARCH_CONTEXT, topicContext } from "./lib/researchContext.mjs";
+import { graphExploreFilters } from "./lib/graphExplore.mjs";
 import { conversationFollowUps } from "./lib/conversationFollowUps.mjs";
 import { bootstrapGraphSession } from "./lib/graphSession.mjs";
 import { contextStarters } from "./lib/contextStarters.mjs";
@@ -105,6 +106,9 @@ export default function Home() {
   const [profileDefaultsLoading, setProfileDefaultsLoading] = useState(false);
   const [correctionRefresh, setCorrectionRefresh] = useState(0);
   const [exploreFilters, setExploreFilters] = useState(null);
+  const [openingGraphSearch, setOpeningGraphSearch] = useState(false);
+  const graphSearchPending = useRef(false);
+  const graphSearchTarget = useRef(null);
   const [contextChoices, setContextChoices] = useState({
     samePlace: false,
     recentYears: 0,
@@ -367,7 +371,7 @@ export default function Home() {
     setExpandedCards(
       snapshot.expandedCards && typeof snapshot.expandedCards === "object" ? snapshot.expandedCards : {}
     );
-    setExploreFilters(snapshot.exploreFilters || null);
+    setExploreFilters(graphExploreFilters(snapshot.exploreFilters));
     const restoredChoices = snapshot.contextChoices && typeof snapshot.contextChoices === "object" ? snapshot.contextChoices : {};
     setContextChoices({
       personalContext: topicContext(restoredChoices.personalContext?.topics, restoredChoices.personalContext?.useInterests !== false),
@@ -1224,7 +1228,7 @@ export default function Home() {
         setAttachedPapers(current => current.filter(paper => !submittedAttachmentIds.has(paper.id)));
       }
       if (result.action === "agent") {
-        if (result.explore_filters) setExploreFilters(result.explore_filters);
+        if (result.explore_filters) setExploreFilters(graphExploreFilters(result.explore_filters));
         else if (result.result_update !== "keep") setExploreFilters(null);
         setAgentStatus("");
         const newResults = Array.isArray(result.shortlist) && result.shortlist.length > 0
@@ -1294,6 +1298,7 @@ export default function Home() {
         setPhase(PHASE.SEARCHING);
         await runSearch(activeIntent);
       } else if (result.action === "search") {
+        setExploreFilters(null);
         const query = result.query;
         const justification = result.justification || "";
         setShortlistKind("");
@@ -1466,6 +1471,42 @@ export default function Home() {
     setSavedPeople((prev) => [person, ...prev.filter((item) => Number(item.authorId) !== authorId)]);
     setSavedPeopleReady(true);
     setProfileNotice("Saved on this device. Account sync status is shown below.");
+  };
+
+  const graphFilters = inIframe && inBridgeIframe() ? graphExploreFilters(exploreFilters, contextChoices, aid) : null;
+  const graphFilterKey = graphFilters ? JSON.stringify(graphFilters) : null;
+  const unfinishedDraft = Boolean(inputValue.trim() || attachedPapers.length || readingAttachments || queuedFollowUp);
+  graphSearchTarget.current = openingSession || isLoading || unfinishedDraft ? null : graphFilterKey;
+
+  const openGraphSearch = async () => {
+    if (!graphFilters || graphSearchPending.current || sessionNavigationRef.current) return;
+    if (!matrixUserToken) {
+      setProfileNotice("Sign in to save this chat before opening the graph.");
+      return;
+    }
+    if (unfinishedDraft) {
+      setProfileNotice("Send or clear your draft and attachments before opening the graph.");
+      return;
+    }
+    const generation = composerGenerationRef.current;
+    const snapshot = sessionSnapshotRef.current;
+    const fingerprint = sessionFingerprint(snapshot.messages, snapshot.state);
+    graphSearchPending.current = true;
+    setOpeningGraphSearch(true);
+    try {
+      const sessionId = await persistSessionNow();
+      const latest = sessionSnapshotRef.current;
+      if (sessionId && sessionId === currentSessionIdRef.current && generation === composerGenerationRef.current &&
+          !sessionNavigationRef.current && graphSearchTarget.current === graphFilterKey &&
+          sessionFingerprint(latest.messages, latest.state) === fingerprint) {
+        postToBridge({ type: BRIDGE_MSG.EXPLORE, filters: graphFilters });
+      }
+    } catch {
+      setProfileNotice("Could not save this conversation. Please retry before opening the graph.");
+    } finally {
+      graphSearchPending.current = false;
+      setOpeningGraphSearch(false);
+    }
   };
 
   const returnToGraph = useCallback(async () => {
@@ -1674,6 +1715,11 @@ export default function Home() {
           onSavePerson={savePerson}
           onUseStarter={handleUseStarter}
           resultsWorkspace={inlineResults}
+          graphSearchAction={graphFilters && (
+            <button type="button" className="ghost-btn" disabled={isLoading || openingGraphSearch} onClick={openGraphSearch}>
+              {openingGraphSearch ? "Saving chat…" : "Explore in graph"}
+            </button>
+          )}
           notice={savedSyncNotice || profileNotice}
           onDismissNotice={() => setProfileNotice("")}
           suggestedPrompts={suggestedPrompts}

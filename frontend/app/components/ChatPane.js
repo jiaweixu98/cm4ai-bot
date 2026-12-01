@@ -47,6 +47,7 @@ export default function ChatPane({
   onSavePerson,
   onUseStarter,
   resultsWorkspace = null,
+  graphSearchAction = null,
   notice = "",
   onDismissNotice,
 }) {
@@ -508,6 +509,7 @@ export default function ChatPane({
           </div>
         ))}
         {!resultsAnchorId && resultsWorkspace}
+        {graphSearchAction}
         {isLoading && (
           <div className="message message-assistant">
             <div className="message-avatar message-avatar-assistant" aria-hidden="true">KG</div>
