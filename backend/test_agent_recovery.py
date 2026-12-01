@@ -120,6 +120,18 @@ class MultipleSearchTests(TestCase):
                     for aid in ids if aid not in excluded]
         return ResearchTools(lambda *_: [], details, search)
 
+    def test_linked_self_and_explicit_exclusions_precede_retrieval_limit(self):
+        service = self.service()
+        service.self_id = "1"
+        def limited_search(query, scope, excluded):
+            return [{"author_id": aid, "is_bridge2ai_member": True}
+                    for aid in ("1", "2", "3", "4") if aid not in excluded][:2]
+        service.search = limited_search
+        for scope in ("bridge2ai", "all"):
+            with self.subTest(scope=scope):
+                people = service.search_people("topic", [], scope, ["2"])["people"]
+                self.assertEqual([person["author_id"] for person in people], ["3", "4"])
+
     def test_two_queries_preserve_cited_candidate_from_first(self):
         service = self.service()
         first = service.search_people('first', [], 'all', [])

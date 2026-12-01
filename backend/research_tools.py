@@ -381,9 +381,12 @@ class ResearchTools:
         # facets. Fuse ranks instead and use the stable catalog ID for ties.
         fused: dict[str, dict] = {}
         window = 40 if self.place or self.from_year else 16
+        lookup_exclusions = exclude_ids[:25]
+        if self.self_id and self.self_id not in lookup_exclusions:
+            lookup_exclusions.append(self.self_id)
         for facet in facets:
             rank = 0
-            for row in self.search(facet, scope, exclude_ids[:25])[:window]:
+            for row in self.search(facet, scope, lookup_exclusions)[:window]:
                 author_id = str(row.get("author_id", ""))
                 if not author_id or author_id in exclude_ids or author_id == self.self_id:
                     continue
