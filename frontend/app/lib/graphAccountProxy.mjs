@@ -1,28 +1,35 @@
+import { isIPv4 } from "node:net";
 import { graphBackendUrl } from "../../server/upstreams.mjs";
+
+function isLoopback(hostname) {
+  return hostname === 'localhost' || hostname === 'localhost.' || hostname === '[::1]'
+    || (isIPv4(hostname) && hostname.startsWith('127.'));
+}
 
 // The local chat and Graph run on separate ports. Validate the browser's origin
 // here before forwarding account mutations; do not relax Graph's CSRF check.
 export async function graphAccountProxy(request, path, {fetchImpl=fetch,
   graphUrl=graphBackendUrl()} = {}) {
   const mutation = !['GET','HEAD'].includes(request.method);
+  const target = new URL(path, graphUrl);
   const origin = request.headers.get('origin');
+  let forwardedOrigin = origin;
   if (mutation) {
     try {
       const source = new URL(origin);
       if (!['http:','https:'].includes(source.protocol) || source.origin !== origin
         || source.host !== (request.headers.get('host') || new URL(request.url).host)) throw new Error('Origin');
+      if (isLoopback(source.hostname) && isLoopback(target.hostname)) forwardedOrigin = target.origin;
     } catch {
       return Response.json({message:'Invalid request origin'}, {status:403});
     }
   }
-  const target = new URL(path, graphUrl);
   const headers = new Headers({Accept:'application/json'});
   const cookie = request.headers.get('cookie');
   if (cookie) headers.set('cookie',cookie);
   if (mutation) {
     headers.set('content-type','application/json');
-    const local = target.hostname === '127.0.0.1' && target.port === '4173';
-    headers.set('origin',local ? target.origin : origin);
+    headers.set('origin',forwardedOrigin);
   }
   try {
     const response = await fetchImpl(target, {method:request.method,headers,
