@@ -55,6 +55,15 @@ class SimilarWorkScopeTests(unittest.TestCase):
         self.library = Library()
         self.vector = vectors()
 
+    def test_question_vectors_rank_only_eligible_publications(self):
+        self.vector.embed = Mock(return_value=np.asarray([1., 0.], dtype=np.float32))
+        # W2 is the strongest match, but only W1 is approved for this author.
+        self.library.allowed['1'] = {'W1'}
+        rows = self.vector.matching_papers('1', 'research topic', self.library, limit=1)
+        self.assertEqual([p['work_id'] for p in rows], ['W1'])
+        self.library.allowed['1'] = set()
+        self.assertEqual(self.vector.matching_papers('1', 'research topic', self.library), [])
+
     def test_nearest_pair_is_kept_when_a_candidate_matches_multiple_focal_papers(self):
         rows = self.vector.similar_work(1, self.library, {1})
         self.assertEqual(rows[0]['author_id'], 2)

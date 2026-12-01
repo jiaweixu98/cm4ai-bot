@@ -114,6 +114,19 @@ class DiscoveryTests(unittest.TestCase):
         self.assertTrue(all(self.library.owns(p['author_id'], paper['work_id'])
                             for p in result['people'] for paper in p['matched_papers']))
 
+    def test_keyword_evidence_ranks_only_profile_eligible_publications(self):
+        (self.path / 'author_metadata.json').write_text(json.dumps([
+            {'id': 2, 'affiliations': current_affiliations('2')}
+        ]))
+        with sqlite3.connect(self.path / 'papers.sqlite') as db:
+            db.execute("INSERT INTO paper_authors VALUES('W1002',2,2,'unknown')")
+            rowids = dict(db.execute('SELECT work_id,rowid FROM papers'))
+        self.assertEqual(self.library.eligible_work_ids('2'), {'W1001'})
+        scores = {rowids['W1002']: 10., rowids['W1001']: 1.}
+        with patch.object(self.library, 'score_query', return_value=scores):
+            matched = self.library.matched_papers('2', 'clinical phenotyping', limit=1)
+            self.assertEqual([paper['work_id'] for paper in matched], ['W1001'])
+
     def test_audience_and_card_followups_use_the_same_eligible_publications(self):
         (self.path / 'author_metadata.json').write_text(json.dumps([{'id': 2, 'affiliations': [
             {'institution': 'Other Current Institution', 'source': 'orcid', 'is_current': True}]}]))
