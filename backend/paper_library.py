@@ -14,7 +14,7 @@ import logging
 import threading
 import time
 import urllib.parse
-from tkg_publications import decisions_path
+from tkg_publications import decisions_path, normalized_words
 from collections import OrderedDict
 
 logger = logging.getLogger(__name__)
@@ -46,6 +46,7 @@ _QUERY_CACHE_SIZE = 64
 
 
 def title_key(value) -> str:
+    """ASCII candidate index used in existing snapshot files."""
     return " ".join(re.findall(r"[a-z0-9]+", str(value or "").casefold()))
 
 
@@ -347,12 +348,21 @@ class PaperLibrary:
         key = title_key(title)
         if len(key.split()) < _MIN_TITLE_WORDS:
             return None
-        rows = [dict(r) for r in self._db().execute(
-            "SELECT rowid, * FROM papers WHERE title_key = ? LIMIT 20", (key,)).fetchall()]
+        # The on-disk index strips non-ASCII characters. Use it to find candidates,
+        # then verify the actual title before attaching the work to an answer.
+        wanted = normalized_words(title)
         year = int(year) if str(year or "").strip().isdigit() else None
-        if year is not None:
-            rows = [r for r in rows if r.get("year") is None or abs(int(r["year"]) - year) <= 1]
-        return rows[0] if len(rows) == 1 else None
+        candidates = self._db().execute("SELECT rowid, * FROM papers WHERE title_key = ?", (key,))
+        match = None
+        for row in candidates:
+            if normalized_words(row["title"]) != wanted:
+                continue
+            if year is not None and row["year"] is not None and abs(int(row["year"]) - year) > 1:
+                continue
+            if match is not None:
+                return None
+            match = dict(row)
+        return match
 
     # ---------- query-to-paper matching ----------
 
