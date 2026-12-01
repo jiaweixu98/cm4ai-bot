@@ -96,6 +96,7 @@ export async function searchCandidates({
       research_plan: researchPlan && typeof researchPlan === "object" ? researchPlan : null,
     }),
   });
+  if (res.status === 429) throw new Error("Researcher search is busy. Please retry shortly.");
   if (!res.ok) throw new Error("Search failed");
   return res.json();
 }
