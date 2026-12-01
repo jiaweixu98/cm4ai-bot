@@ -3,6 +3,7 @@ import os
 import sqlite3
 import tempfile
 import unittest
+import unicodedata
 from pathlib import Path
 from unittest.mock import patch
 from paper_library import PaperLibrary, title_key
@@ -543,6 +544,24 @@ class DiscoveryTests(unittest.TestCase):
                        ('W4001', beta, title_key(beta)))
         self.assertEqual(self.library.by_title(alpha)['work_id'], 'W4000')
         self.assertEqual(self.library.by_title(beta)['work_id'], 'W4001')
+
+    def test_legacy_title_index_handles_composed_and_decomposed_accents(self):
+        nfc = "Les médicaments dans la vie de l'enfant"
+        nfd = unicodedata.normalize("NFD", nfc)
+        self.assertNotEqual(title_key(nfc), title_key(nfd))
+        with sqlite3.connect(self.path / 'papers.sqlite') as db:
+            for stored in (nfc, nfd):
+                with self.subTest(stored=stored):
+                    db.execute("DELETE FROM papers WHERE work_id='W4000'")
+                    db.execute("INSERT INTO papers(work_id,title,title_key,year) VALUES(?,?,?,2004)",
+                               ('W4000', stored, title_key(stored)))
+                    db.commit()
+                    for query in (nfc, nfd):
+                        self.assertEqual(self.library.by_title(query, 2004)['work_id'], 'W4000')
+            db.execute("INSERT INTO papers(work_id,title,title_key,year) VALUES(?,?,?,2004)",
+                       ('W4001', nfc, title_key(nfc)))
+        for query in (nfc, nfd):
+            self.assertIsNone(self.library.by_title(query, 2004), 'Both works match the same title')
 
     def test_context_reads_displayed_paper_instead_of_newest_papers(self):
         with sqlite3.connect(self.path / 'papers.sqlite') as db:
