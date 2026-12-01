@@ -1658,8 +1658,8 @@ export default function Home() {
       />
 
       {contextOpen && <YouCard
-        signedIn={Boolean(matrixUserToken)} linked={linked} aid={aid} authorInfo={authorInfo} seekerName={seekerName}
-        savedPeople={savedPeople} choices={contextChoices} onChoices={setContextChoices} onOpenProfile={openProfile} people={contextPeople}
+        linked={linked} aid={aid} authorInfo={authorInfo} seekerName={seekerName}
+        choices={contextChoices} onChoices={setContextChoices} onOpenProfile={openProfile} people={contextPeople}
         workingContext={workingContext} attachments={attachedPapers} onClose={() => setContextOpen(false)} />}
 
       {openingSession && <div className="chat-startup-status" role="status">Opening chat…</div>}

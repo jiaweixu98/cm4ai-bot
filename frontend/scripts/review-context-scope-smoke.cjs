@@ -8,8 +8,13 @@ const papers=Array.from({length:9},(_,i)=>({work_id:`W100${i}`,title:`Fixture pu
   try{
     for(const width of [390,1280]){
       const context=await browser.newContext({viewport:{width,height:1000}}),requests=[];
-      await context.route('**/api/**',route=>{
+      let interestRead;
+      await context.route('**/api/**',async route=>{
         const path=new URL(route.request().url()).pathname;
+        if(path==='/api/research-interests'){
+          if(interestRead) await interestRead.promise;
+          return route.fulfill({json:{topics:interestRead?['Updated research interest']:['Existing research interest']}});
+        }
         if(path==='/api/author/42')return route.fulfill({json:{id:'42',name:'Fixture Researcher',affiliation:'Example Institute'}});
         if(path==='/api/author/42/details')return route.fulfill({json:{name:'Fixture Researcher',papers:[],topics:[]}});
         if(path==='/api/author/42/publications')return route.fulfill({json:{author_id:'42',papers,total:9,offset:0,limit:20,filter_options:[]}});
@@ -53,10 +58,33 @@ const papers=Array.from({length:9},(_,i)=>({work_id:`W100${i}`,title:`Fixture pu
       await page.getByRole('radio',{name:'All matching publications',exact:true}).check();
       choices=await send();
       assert.equal(choices.publication_scope,'eligible');assert.deepEqual(choices.selected_publications,[]);
-      await open();await page.getByRole('checkbox',{name:'Fixture publication 1'}).check();
+      await open();
+      interestRead=Promise.withResolvers();
+      const refreshing=page.waitForRequest(req=>new URL(req.url()).pathname==='/api/research-interests');
+      await page.getByRole('button',{name:'Use latest interests'}).click();
+      await refreshing;
+      await page.getByRole('checkbox',{name:'Use these interests'}).uncheck();
+      await page.getByRole('checkbox',{name:'Fixture publication 1'}).check();
+      interestRead.resolve();
+      await page.getByText('Updated research interest',{exact:true}).waitFor();
+      assert.deepEqual({
+        sendInterests:await page.getByRole('checkbox',{name:'Use these interests'}).isChecked(),
+        selected:await page.getByRole('radio',{name:'Only the papers I choose',exact:true}).isChecked(),
+      },{sendInterests:false,selected:true});
+
       assert.ok(await page.getByRole('radio',{name:'Only the papers I choose',exact:true}).isChecked());
       choices=await send();
       assert.equal(choices.publication_scope,'selected');assert.deepEqual(choices.selected_publications,[{author_id:'42',work_id:'W1000'}]);
+      // Leaving the drawer abandons the request, including before any later conversation opens.
+      await open();
+      interestRead=Promise.withResolvers();
+      const secondRead=page.waitForRequest(req=>new URL(req.url()).pathname==='/api/research-interests');
+      await page.getByRole('button',{name:'Use latest interests'}).click();
+      await secondRead;
+      const aborted=page.waitForEvent('requestfailed',{predicate:req=>new URL(req.url()).pathname==='/api/research-interests'});
+      await page.getByRole('button',{name:'Close context',exact:true}).click();
+      await aborted;
+      interestRead.resolve();
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       console.log(`PASS ${width}px: clear all/selected modes, explicit zero request, eight-paper limit, reset and single selection`);
       await context.close();
