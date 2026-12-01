@@ -32,7 +32,6 @@ const evidencePath = process.env.CHAT_SMOKE_EVIDENCE || '/tmp/chat-starters-live
       await page.goto(`${base}?fresh=1&aid=${aid}`, {waitUntil: 'domcontentloaded'});
       await page.getByLabel('Describe the research help you need').waitFor();
       const card = page.locator('.starter-card').filter({has: page.getByText(starter.label, {exact: true})});
-      if (starter.label === 'Explore') await page.getByRole('button', {name: /Explore Who are my top 10 recorded coauthors/}).waitFor();
       await card.click();
       const prompt = await page.getByLabel('Describe the research help you need').inputValue();
       assert.equal(prompt, (starter.label === 'Explore' ? contextStarters({linked:true})[3] : starter).prompt);

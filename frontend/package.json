@@ -8,7 +8,7 @@
     "start": "next start",
     "test": "node --test scripts/*-test.mjs",
     "test:saved-people": "node scripts/saved-people-test.mjs",
-    "test:browser": "node scripts/review-chat-ui-smoke.cjs && node scripts/review-context-scope-smoke.cjs && node scripts/review-first-submit-smoke.cjs && node scripts/history-navigation-smoke.cjs && node scripts/attachment-turn-smoke.cjs && node scripts/people-picker-count-smoke.cjs && node scripts/shortlist-recovery-smoke.cjs && node scripts/context-people-limit-smoke.cjs && node scripts/citation-turn-smoke.cjs"
+    "test:browser": "node scripts/review-chat-ui-smoke.cjs && node scripts/review-context-scope-smoke.cjs && node scripts/review-first-submit-smoke.cjs && node scripts/history-navigation-smoke.cjs && node scripts/attachment-turn-smoke.cjs && node scripts/people-picker-count-smoke.cjs && node scripts/shortlist-recovery-smoke.cjs && node scripts/context-people-limit-smoke.cjs && node scripts/citation-turn-smoke.cjs && node scripts/person-handoff-smoke.cjs && node scripts/context-history-smoke.cjs"
   },
   "dependencies": {
     "@phosphor-icons/react": "^2.1.10",

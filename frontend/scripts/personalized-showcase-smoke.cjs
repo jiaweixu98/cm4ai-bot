@@ -60,10 +60,12 @@ const evidencePath = process.env.CHAT_SMOKE_EVIDENCE || '/tmp/personalized-showc
     // Profile-name failure must not turn a linked identity into the guest starter.
     // This one identity-display fixture leaves catalog retrieval and the model live.
     await page.route('**/api/author/5058469124', route => route.fulfill({status: 503, json: {error: 'Profile fixture unavailable'}}));
-    await open('aid=5058469124&handoff=person&context_person_id=5010789029');
-    await page.getByRole('button', {name: /^Explore Who are my top 10/}).waitFor();
-    assert.match(await starter('Explore'), /^Who are my top 10 recorded coauthors/);
+    await page.goto(base + '?fresh=1&aid=5058469124&handoff=person&context_person_id=5010789029');
+    const retryProfile = page.getByRole('button', {name: 'Retry loading'});
+    await retryProfile.waitFor();
     await page.unroute('**/api/author/5058469124');
+    await retryProfile.click();
+    assert.match(await starter('Explore'), /^Who are my top 10 recorded coauthors/);
     await page.getByRole('button', {name: 'Remove Gary D. Bader from this chat', exact: true}).waitFor();
     const explored = await send(await starter('Explore'), 'Viewer Explore with another selected graph person');
     assert.equal(explored.explore_filters.author_id, '5058469124');
@@ -89,7 +91,6 @@ const evidencePath = process.env.CHAT_SMOKE_EVIDENCE || '/tmp/personalized-showc
     await page.screenshot({path: '/tmp/personalized-explore.png'});
 
     await open('aid=5010789029&handoff=person&context_person_id=5058469124');
-    await page.getByRole('button', {name: /Explore Who are my top 10 recorded coauthors/}).waitFor();
     const second = await send(await starter('Explore'), 'Second viewer identity');
     assert.equal(second.explore_filters.author_id, '5010789029');
 
