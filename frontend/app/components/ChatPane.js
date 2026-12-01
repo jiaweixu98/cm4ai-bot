@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { CHAT_WINDOW } from "../lib/matrixUi";
+import { MAX_CONTEXT_PEOPLE } from "../lib/contextChoices.mjs";
 import { searchPeopleByName } from "../lib/api";
 import { StarterIcon, IconClose, IconPaperclip, IconSend, IconStop, IconTeam } from "./icons";
 import MessageBubble from "./MessageBubble";
@@ -41,7 +42,7 @@ export default function ChatPane({
   savedPeople = [],
   contextPeople = [],
   contextPersonIds = [],
-  onToggleContextPerson,
+  onRemoveContextPerson,
   intent = "collaborator",
   onAddContextPerson,
   onSavePerson,
@@ -117,6 +118,7 @@ export default function ChatPane({
   };
 
   const contextPersonSet = new Set(contextPersonIds.map(Number));
+  const peopleLimitReached = contextPersonSet.size >= MAX_CONTEXT_PEOPLE;
   const selectedPeople = contextPeople.filter((person) => contextPersonSet.has(Number(person.authorId)));
   const visibleSavedPeople = savedPeople.slice(0, 5);
   const additionalSavedCount = savedPeople.length - visibleSavedPeople.length;
@@ -198,7 +200,7 @@ export default function ChatPane({
     if (!Number.isInteger(authorId)) return;
     const included = contextPersonSet.has(authorId);
     if (included) {
-      onToggleContextPerson?.(authorId);
+      onRemoveContextPerson?.(authorId);
     } else {
       onAddContextPerson?.({ ...person, authorId });
     }
@@ -213,6 +215,9 @@ export default function ChatPane({
     <div className="context-picker-wrap">
       {peoplePickerOpen && (
         <div ref={peoplePickerRef} className="people-picker" style={peoplePickerStyle} role="dialog" aria-label="Add people to this chat">
+          {peopleLimitReached && (
+            <p className="people-picker-status">{MAX_CONTEXT_PEOPLE} people selected. Remove someone to add another researcher.</p>
+          )}
           {savedPeople.length > 0 && (
             <>
               <div className="people-picker-section-label">Saved people</div>
@@ -230,6 +235,7 @@ export default function ChatPane({
                         type="button"
                         className="people-picker-action"
                         onClick={() => selectPickerPerson(person)}
+                        disabled={!included && peopleLimitReached}
                         aria-pressed={included}
                       >
                         {included ? "Added" : "Add"}
@@ -281,6 +287,7 @@ export default function ChatPane({
                         type="button"
                         className="people-picker-action"
                         onClick={() => selectPickerPerson(person)}
+                        disabled={!included && peopleLimitReached}
                         aria-pressed={included}
                       >
                         {included ? "Added" : "Add"}
@@ -340,7 +347,7 @@ export default function ChatPane({
         <div className="selected-context-chips" aria-label="People added to this chat">
           {selectedPeople.map((person) => (
             <button key={person.authorId} type="button" className="selected-context-chip"
-              onClick={() => onToggleContextPerson?.(person.authorId)} aria-label={`Remove ${person.name} from this chat`}>
+              onClick={() => onRemoveContextPerson?.(person.authorId)} aria-label={`Remove ${person.name} from this chat`}>
               {person.name}<IconClose />
             </button>
           ))}

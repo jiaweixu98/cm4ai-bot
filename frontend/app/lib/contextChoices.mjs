@@ -1,3 +1,4 @@
+export const MAX_CONTEXT_PEOPLE = 8;
 export const publicationKey = paper => `${paper.author_id}:${paper.work_id}`;
 
 // An empty explicit selection must stay empty. Only the dedicated action opts

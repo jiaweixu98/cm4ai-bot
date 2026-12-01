@@ -18,7 +18,7 @@ import { loadResearchContext, EMPTY_RESEARCH_CONTEXT, topicContext } from "./lib
 import { conversationFollowUps } from "./lib/conversationFollowUps.mjs";
 import { bootstrapGraphSession } from "./lib/graphSession.mjs";
 import { contextStarters } from "./lib/contextStarters.mjs";
-import { contextChoicesForRequest, ownPublicationChoices } from "./lib/contextChoices.mjs";
+import { contextChoicesForRequest, ownPublicationChoices, MAX_CONTEXT_PEOPLE } from "./lib/contextChoices.mjs";
 import { accountSavedPeople } from "./lib/savedPeople.mjs";
 import { BRIDGE_MSG, inBridgeIframe, isBridgeOrigin, postToBridge } from "./lib/bridgeHost";
 import {
@@ -320,7 +320,7 @@ export default function Home() {
     const restoredContextIds = Array.isArray(snapshot.contextPersonIds)
       ? snapshot.contextPersonIds
       : [...(Array.isArray(snapshot.mentorContextIds) ? snapshot.mentorContextIds : []), ...(Array.isArray(snapshot.teamMemberIds) ? snapshot.teamMemberIds : [])];
-    setContextPersonIds([...new Set(restoredContextIds.map(Number).filter(Number.isInteger))].slice(0, 8));
+    setContextPersonIds([...new Set(restoredContextIds.map(Number).filter(Number.isInteger))].slice(0, MAX_CONTEXT_PEOPLE));
     setGraphHandoffPersonId(null);
     setGraphContextPeople(
       (Array.isArray(snapshot.graphContextPeople) ? snapshot.graphContextPeople : [])
@@ -331,7 +331,7 @@ export default function Home() {
           source: person?.source === "matrix" ? "matrix" : "graph",
         }))
         .filter((person) => Number.isInteger(person.authorId) && person.name)
-        .slice(0, 8)
+        .slice(0, MAX_CONTEXT_PEOPLE)
     );
     setMessages(restoredMessages);
     setPhase(Array.isArray(snapshot.candidates) && snapshot.candidates.length ? PHASE.DONE : PHASE.IDLE);
@@ -1354,36 +1354,23 @@ export default function Home() {
     [savedPeople]
   );
 
-  const toggleContextPerson = useCallback((authorId) => {
-    const value = Number(authorId);
-    if (!Number.isInteger(value)) return;
-    setContextPersonIds((current) => {
-      if (current.includes(value)) return current.filter((id) => id !== value);
-      if (current.length >= 8) {
-        setProfileNotice("Add up to 8 saved people to this chat.");
-        return current;
-      }
-      return [...current, value];
-    });
+  const removeContextPerson = useCallback((authorId) => {
+    setContextPersonIds(current => current.filter(id => id !== authorId));
+    setGraphContextPeople(current => current.filter(person => person.authorId !== authorId));
   }, []);
 
   const addContextPerson = useCallback((person) => {
     const authorId = Number(person?.authorId ?? person?.author_id);
     const name = String(person?.name || "").trim();
-    if (!Number.isInteger(authorId) || !name) return;
-    setGraphContextPeople((current) => [
+    if (!Number.isInteger(authorId) || !name || contextPersonIds.includes(authorId)) return;
+    if (contextPersonIds.length >= MAX_CONTEXT_PEOPLE) return;
+
+    setGraphContextPeople(current => [
+      ...current.filter(item => contextPersonIds.includes(item.authorId)),
       { authorId, name, affiliation: String(person?.affiliation || "").trim(), source: "matrix" },
-      ...current.filter((item) => Number(item.authorId) !== authorId),
-    ].slice(0, 8));
-    setContextPersonIds((current) => {
-      if (current.includes(authorId)) return current;
-      if (current.length >= 8) {
-        setProfileNotice("Add up to 8 people to this chat.");
-        return current;
-      }
-      return [...current, authorId];
-    });
-  }, []);
+    ]);
+    setContextPersonIds([...contextPersonIds, authorId]);
+  }, [contextPersonIds]);
 
   const handleUseStarter = useCallback((starter) => {
     const nextIntent = starter?.intent === "mentor" ? "mentor" : "collaborator";
@@ -1685,7 +1672,7 @@ export default function Home() {
           savedPeople={savedPeople}
           contextPeople={contextPeople}
           contextPersonIds={contextPersonIds}
-          onToggleContextPerson={toggleContextPerson}
+          onRemoveContextPerson={removeContextPerson}
           intent={intent}
           onAddContextPerson={addContextPerson}
           onSavePerson={savePerson}
