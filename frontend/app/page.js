@@ -114,6 +114,7 @@ export default function Home() {
   const [workingContext, setWorkingContext] = useState({ goal: "", requirements: [] });
   const [currentSessionId, setCurrentSessionId] = useState(null);
   const [sessions, setSessions] = useState([]);
+  const [failedHistoryTarget, setFailedHistoryTarget] = useState(null);
   const [sessionStatus, setSessionStatus] = useState({ loading: true, saving: false, error: "" });
 
   const [currentQuery, setCurrentQuery] = useState("");
@@ -821,13 +822,16 @@ export default function Home() {
     } catch (error) {
       if (signal.aborted) return;
       console.error("Failed to load chat session:", error);
-      setSessionStatus(prev => ({ ...prev, loading: false, error: "Could not load that chat." }));
+      setFailedHistoryTarget(target);
+      setSessionStatus(prev => ({ ...prev, loading: false }));
+      setRailOpen(true);
     } finally {
       if (sessionNavigationRef.current === controller) sessionNavigationRef.current = null;
     }
   }, [applySessionSnapshot, beginSessionNavigation, intent, matrixUserToken, navigateToSession, persistSessionNow, startNewSession]);
 
   const requestSessionChange = useCallback((target) => {
+    setFailedHistoryTarget(null);
     if (target.type === "switch" && target.sessionId === currentSessionIdRef.current) {
       cancelSessionNavigation();
       setPendingConfirm(null);
@@ -871,6 +875,7 @@ export default function Home() {
       }
       await removeChatSession({ sessionId, authToken: matrixUserToken });
       setSessions(prev => prev.filter(session => session.id !== sessionId));
+      setFailedHistoryTarget(current => current?.sessionId === sessionId ? null : current);
       if (navigation?.signal.aborted) return;
       if (active) await startNewSession(navigation.signal);
       if (navigation?.signal.aborted) return;
@@ -1562,6 +1567,9 @@ export default function Home() {
   ) : null;
 
   const showRail = railOpen || !narrowLayout;
+  const retryHistory = failedHistoryTarget && !sessionStatus.error;
+  const historyStatus = retryHistory
+    ? { ...sessionStatus, error: "Could not load that chat.", conflict: false } : sessionStatus;
 
   return (
     <div className={shellClass}>
@@ -1569,14 +1577,14 @@ export default function Home() {
         <HistorySidebar
           sessions={sessions}
           currentSessionId={currentSessionId}
-          sessionStatus={sessionStatus}
+          sessionStatus={historyStatus}
           signedIn={Boolean(matrixUserToken)}
           isLoading={isLoading}
           expanded={railOpen}
           overlay={narrowLayout && railOpen}
           onToggle={() => persistRail(!railOpen)}
           onNewSession={() => requestSessionChange({ type: "new" })}
-          onRetry={retrySession}
+          onRetry={retryHistory ? () => requestSessionChange(failedHistoryTarget) : retrySession}
           onRemoveSession={requestRemoveSession}
           onSelectSession={(sessionId) => {
             if (narrowLayout) persistRail(false);

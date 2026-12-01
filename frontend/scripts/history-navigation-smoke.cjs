@@ -20,6 +20,7 @@ const pathOf = url => new URL(url).pathname;
         last_message_at: new Date().toISOString() }];
     }));
     const pending = new Map();
+    const requests = [];
     function delayNext(path) {
       const started = Promise.withResolvers();
       const resume = Promise.withResolvers();
@@ -44,6 +45,7 @@ const pathOf = url => new URL(url).pathname;
     await page.route("**/api/**", async route => {
       const request = route.request(), path = pathOf(request.url());
       const id = path.split("/").at(-1), method = request.method();
+      requests.push(method + " " + path);
       const delayed = pending.get(path);
       let status = 200;
       if (delayed) {
@@ -89,6 +91,26 @@ const pathOf = url => new URL(url).pathname;
     await checkDraft("B", "Draft belongs to B");
     assert.equal(await page.getByText("Could not load that chat.", { exact: true }).count(), 0);
 
+    // Each retry requests A again. The current B draft survives repeated failures.
+    const beforeRetry = requests.length;
+    const retry = page.getByRole("button", { name: "Try again", exact: true });
+    for (const attempt of ["select", "retry"]) {
+      delayed = readA();
+      if (attempt === "select") await choose("A");
+      else await retry.click();
+      await delayed.started;
+      await delayed.finish(503);
+      await retry.waitFor();
+      await checkDraft("B", "Draft belongs to B");
+    }
+    await retry.click();
+    await visible("A");
+    assert.deepEqual(requests.slice(beforeRetry).filter(item => item.startsWith("GET /api/chat-sessions")),
+      Array(3).fill("GET /api/chat-sessions/A"));
+    assert.equal(await input.inputValue(), "");
+    await choose("B");
+    await visible("B");
+
     delayed = delayNext("/api/research-interests");
     await page.getByRole("button", { name: "New chat", exact: true }).click();
     await delayed.started;
@@ -120,7 +142,7 @@ const pathOf = url => new URL(url).pathname;
     await page.getByRole("heading", { name: "What should we work on?" }).waitFor();
     assert.equal(await input.inputValue(), "");
     assert.deepEqual(errors, []);
-    console.log("PASS latest selection, reselect, failed stale read, new-chat overlap, busy confirmation and cross-intent navigation.");
+    console.log("PASS latest selection, reselect, failed stale read, new-chat overlap, detail retry after repeated failures, busy confirmation and cross-intent navigation.");
   } finally {
     await browser.close();
   }
