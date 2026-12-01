@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import assert from 'node:assert/strict';
 import {topicContext} from '../app/lib/researchContext.mjs';
-import {ownPublicationChoices} from '../app/lib/contextChoices.mjs';
+import {ownPublicationChoices, MAX_CONTEXT_PEOPLE} from '../app/lib/contextChoices.mjs';
 const source=fs.readFileSync(process.env.PAGE_SOURCE || new URL('../app/page.js',import.meta.url),'utf8');
 const body=(name,next)=>source.split(`const ${name} = useCallback(`)[1].split(next)[0];
 const restore=body('applySessionSnapshot','\n\n  useEffect(').replace(/, \[[^\]]*\]\);\s*$/,'');
@@ -11,7 +11,7 @@ const reset=body('resetWorkflowState','\n\n  const upsertSessionSummary').replac
 const composer=source.includes('const resetComposer =') ? body('resetComposer','\n  useEffect(').replace(/, \[[^\]]*\]\);\s*$/,'') : '() => {}';
 const cancel=body('cancelAttachmentReads','\n  const resetComposer').replace(/, \[\]\);\s*$/,'');
 let state,resolveRead;
-const sandbox={topicContext,ownPublicationChoices,aid:'5101834496',normalizeMessage:x=>x,setTimeout:()=>{},PHASE:{DONE:'done',IDLE:'idle'},MAX_ATTACHED_FILES:5,attachedPapers:[],AbortController,EMPTY_RESEARCH_CONTEXT:{},structuredClone,
+const sandbox={topicContext,ownPublicationChoices,MAX_CONTEXT_PEOPLE,aid:'5101834496',normalizeMessage:x=>x,setTimeout:()=>{},PHASE:{DONE:'done',IDLE:'idle'},MAX_ATTACHED_FILES:5,attachedPapers:[],AbortController,EMPTY_RESEARCH_CONTEXT:{},structuredClone,
  readAttachedFiles:()=>new Promise(r=>{resolveRead=r}),sessionRevisionsRef:{current:new Map()},sessionHydratingRef:{current:false},baselineSessionRef:{current:null},currentSessionIdRef:{current:'A'},savedFingerprintRef:{current:''},composerGenerationRef:{current:0},attachmentReadsRef:{current:new Set()}};
 for(const name of new Set((restore+attach+reset+composer+cancel).match(/\bset[A-Z]\w*/g))) if(name!=='setTimeout') sandbox[name]=value=>{const k=name.slice(3);state[k]=typeof value==='function'?value(state[k]||[]):value;};
 vm.createContext(sandbox);
