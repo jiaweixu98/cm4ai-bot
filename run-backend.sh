@@ -20,5 +20,6 @@ fi
 
 export TOKENIZERS_PARALLELISM=false
 
-echo "Starting backend on 127.0.0.1:8000 ..."
-exec .venv/bin/uvicorn main:app --host 127.0.0.1 --port 8000
+backend_port="${MATRIX_BACKEND_PORT:-8000}"
+echo "Starting backend on 127.0.0.1:${backend_port} ..."
+exec .venv/bin/uvicorn main:app --host 127.0.0.1 --port "$backend_port"

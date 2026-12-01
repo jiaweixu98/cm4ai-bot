@@ -1,5 +1,9 @@
 import copy
 import json
+import os
+import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -8,6 +12,35 @@ from tkg_publications import affiliation_state, displayable_affiliations, resolv
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_runtime_paths_from_blank_example_and_explicit_override(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            backend = root / "backend"
+            backend.mkdir()
+            source = Path(__file__).parent
+            for name in ("data_loader.py", "tkg_publications.py"):
+                shutil.copyfile(source / name, backend / name)
+
+            def paths(cache, data):
+                env = dict(os.environ, CACHE_DIR=cache, LOCAL_DATA_DIR=data)
+                output = subprocess.check_output(
+                    [sys.executable, "-c", "import data_loader as d,json; print(json.dumps([d.CACHE_DIR,d.LOCAL_DATA_DIR]))"],
+                    cwd=backend, env=env, text=True,
+                )
+                return list(map(Path, json.loads(output)))
+
+            self.assertEqual(paths("", ""), [root / "tmp" / "matrix_cache", root / "data"])
+            self.assertTrue((root / "tmp" / "matrix_cache").is_dir())
+
+            custom_cache = root / "custom cache"
+            bundle = root / "bundle"
+            version = bundle / "release-v1"
+            version.mkdir(parents=True)
+            (version / "snapshot_manifest.json").write_text('{"snapshot_version":"v1"}')
+            (bundle / "active-snapshot.json").write_text('{"path":"release-v1","snapshot_version":"v1"}')
+            self.assertEqual(paths(str(custom_cache), str(bundle)), [custom_cache, version])
+            self.assertTrue(custom_cache.is_dir())
+
     def test_neighbor_rows_follow_identity_through_merge(self):
         source = {'ids': [10, 30, 40], 'neighbors': {'neighbors': {'0': [1, 2, 3], '1': [0, 1], '2': [1, 2]}}}
         result = repair_layout(copy.deepcopy(source), [10, 20, 30, 40], {20: 30})

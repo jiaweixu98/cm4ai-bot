@@ -8,6 +8,9 @@ if [ ! -d "node_modules" ]; then
   npm ci
 fi
 
+# Match run-backend.sh; an explicit MATRIX_BACKEND_URL still takes precedence.
+export MATRIX_BACKEND_PORT="${MATRIX_BACKEND_PORT:-8000}"
+
 # Ensure production build exists
 if [ ! -d ".next" ]; then
   npm run build
