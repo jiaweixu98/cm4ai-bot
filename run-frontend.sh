@@ -12,7 +12,7 @@ fi
 export MATRIX_BACKEND_PORT="${MATRIX_BACKEND_PORT:-8000}"
 
 # Ensure production build exists
-if [ ! -d ".next" ]; then
+if [ ! -f ".next/BUILD_ID" ]; then
   npm run build
 fi
 

@@ -70,7 +70,7 @@ Local URLs:
 - Frontend: `http://127.0.0.1:3100`
 - Backend: `http://127.0.0.1:8100`
 
-The root service launchers use ports 3000 (Next) and 8000 (FastAPI). Keep those ports available for the running services on a shared host and use the development commands above for a separate checkout. To run the service pair on a different backend port, set `MATRIX_BACKEND_PORT` in the environment of both launchers. If `MATRIX_BACKEND_URL` is set for Next it takes precedence. Build and start Next with the same proxy settings because Next compiles API rewrites into the production build. Set `GRAPH_BACKEND_URL`, `BRIDGE_REPORT_API_URL` and the backend Graph API settings to your Graph instance when using a different port.
+The root service launchers use ports 3000 (Next) and 8000 (FastAPI). Keep those ports available for the running services on a shared host and use the development commands above for a separate checkout. To run the service pair on a different backend port, set `MATRIX_BACKEND_PORT` in the environment of both launchers. If `MATRIX_BACKEND_URL` is set for Next it takes precedence. Next compiles API rewrites into its production build. On startup, the app checks the compiled Graph and Chat destinations against the current settings. If either has changed, build with the new settings in a separate release checkout before starting it. For the service defaults, run `MATRIX_BACKEND_PORT=8000 npm run build` in `frontend/`. Set `GRAPH_BACKEND_URL`, `BRIDGE_REPORT_API_URL` and the backend Graph API settings to your Graph instance when using a different port.
 
 ## Environment
 

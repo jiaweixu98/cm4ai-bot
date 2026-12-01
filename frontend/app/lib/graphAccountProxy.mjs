@@ -1,8 +1,9 @@
+import { graphBackendUrl } from "../../server/upstreams.mjs";
+
 // The local chat and Graph run on separate ports. Validate the browser's origin
 // here before forwarding account mutations; do not relax Graph's CSRF check.
 export async function graphAccountProxy(request, path, {fetchImpl=fetch,
-  graphUrl=process.env.GRAPH_BACKEND_URL || (process.env.NODE_ENV === 'production'
-    ? 'http://127.0.0.1:5173' : 'http://127.0.0.1:4173')} = {}) {
+  graphUrl=graphBackendUrl()} = {}) {
   const mutation = !['GET','HEAD'].includes(request.method);
   const origin = request.headers.get('origin');
   if (mutation) {
