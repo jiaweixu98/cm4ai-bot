@@ -1721,7 +1721,7 @@ export default function Home() {
             </button>
           )}
           notice={savedSyncNotice || profileNotice}
-          onDismissNotice={() => setProfileNotice("")}
+          onDismissNotice={() => savedSyncNotice ? setSavedSyncNotice("") : setProfileNotice("")}
           suggestedPrompts={suggestedPrompts}
           draftPrompts={graphHandoffDraftPrompts}
           searchPlan={phase === PHASE.AWAITING_CONFIRM && currentQuery ? {

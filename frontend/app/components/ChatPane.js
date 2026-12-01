@@ -341,6 +341,13 @@ export default function ChatPane({
     </>
   );
 
+  const composerNotice = notice && (
+    <div className="chat-notice" role="status">
+      <span>{notice}</span>
+      <button type="button" onClick={onDismissNotice} aria-label="Dismiss notice"><IconClose /></button>
+    </div>
+  );
+
   const composer = (landing = false) => (
     <div className={`chat-input-wrapper ${landing ? "landing-composer" : ""}`}>
       {selectedPeople.length > 0 && (
@@ -447,6 +454,7 @@ export default function ChatPane({
         {empty && (
           <div className="chat-empty-state">
             <h1>What should we work on?</h1>
+            {composerNotice}
             {composer(true)}
             {draftPrompts.length > 0 && (
               <div className="handoff-prompt-row" aria-label="Questions about the selected researcher">
@@ -542,12 +550,7 @@ export default function ChatPane({
           </div>
         )}
         <div className="chat-composer-content">
-          {notice && (
-            <div className="chat-notice" role="status">
-              <span>{notice}</span>
-              <button type="button" onClick={onDismissNotice} aria-label="Dismiss notice"><IconClose /></button>
-            </div>
-          )}
+          {composerNotice}
           {queuedFollowUp && <div className="queue-chip">Queued: {queuedFollowUp}</div>}
           {searchPlan && (
             <section className="search-plan" aria-label="Proposed search plan">
