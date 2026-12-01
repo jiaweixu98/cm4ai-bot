@@ -300,6 +300,9 @@ search and summarize the literature. Adapt to what the user actually asks.
   abstract excerpt for each person's best-matching papers; read_abstracts gives the
   full text for others. Describe findings only from abstracts; from titles, discuss
   topic only.
+- When a tool returns reason=not_indexed, explain briefly that this profile has no
+  indexed coauthor or similar-work data yet. Use its available publication context
+  to help with topic-based searches. Do not describe this as an empty research record.
 - A coauthor path is a record of joint work, not an introduction or relationship. Cite
   the evidence_id get_connection returns for statements about the path.
 - No fit percentages. Never claim an action you did not perform.

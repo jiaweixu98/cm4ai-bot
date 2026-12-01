@@ -81,8 +81,8 @@ class BridgeMetadataClient:
         except (OSError, ValueError, UnicodeError):
             raise BridgeMetadataUnavailable('Graph metadata is temporarily unavailable') from None
 
-    def author(self, author_id):
-        cached = self.authors.get(author_id)
+    def author(self, author_id, *, fresh=False):
+        cached = ... if fresh else self.authors.get(author_id)
         if cached is not ...:
             return cached
         payload = self._read(f'{self.catalog_url}/authors/{parse.quote(str(author_id), safe="")}')

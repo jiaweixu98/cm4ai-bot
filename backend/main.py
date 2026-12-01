@@ -29,6 +29,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from context_selection import revalidate_session, resolve_references
+from catalog_context import ContextLibrary, is_author_id, is_catalog_author
 from sse_starlette.sse import EventSourceResponse
 
 load_dotenv()
@@ -783,6 +784,12 @@ def _get_catalog_author(author_id: str) -> dict | None:
     return _bridge_metadata.author(author_id)
 
 
+def _context_library():
+    # Live curated records are read once per context operation; snapshot authors
+    # keep the existing publication eligibility and correction policies.
+    return ContextLibrary(load_paper_library(), lambda aid: _bridge_metadata.author(aid, fresh=True))
+
+
 def _build_catalog_user_background(author: dict) -> str:
     name = str(author.get("fullName") or "Unknown")
     affiliation = str(author.get("primaryAffiliation") or "Unknown")
@@ -813,6 +820,10 @@ def _build_catalog_author_details(author: dict) -> dict:
     return {
         "name": str(author.get("fullName") or "Unknown"),
         "affiliation": str(author.get("primaryAffiliation") or "Unknown"),
+        "affiliations": author.get("affiliations") or [],
+        "orcid": author.get("orcid") or "",
+        "topics": author.get("topics") or [],
+        "is_bridge2ai_member": bool(author.get("isBridge2AiPi")),
         "papers": normalized_papers,
     }
 
@@ -839,7 +850,16 @@ def _get_user_name(user_id: str) -> str:
     return user.get("title", "Researcher")
 
 
-def _get_author_details(author_id: str) -> dict:
+def _get_author_details(author_id: str, *, context_library=None) -> dict:
+    from catalog_context import is_catalog_author
+    if is_catalog_author(author_id):
+        context_library = context_library or _context_library()
+        catalog = context_library.catalog(author_id)
+        if catalog:
+            from research_tools import library_paper
+            return {**_build_catalog_author_details(catalog),
+                    "papers": [library_paper(p) for p in context_library.author_works(author_id)]}
+        return {"name": "Unknown", "papers": [], "topics": []}
     from tkg_publications import primary_affiliation
     library = load_paper_library()
     if library is not None: author_id = library.canonical_author(author_id)
@@ -1613,7 +1633,7 @@ def _get_author_summary(aid: str) -> dict:
     name = _get_user_name(aid)
     if not features and catalog:
         affiliation = str(catalog.get("primaryAffiliation") or "Unknown")
-        if library is not None:
+        if library is not None and aid.isdigit():
             affiliation = primary_affiliation(library.affiliations(aid, catalog.get("source_affiliations", [])))
     elif library is not None:
         rows = library.affiliations(aid, features.get("affiliations") or []) if aid.isdigit() else []
@@ -1999,7 +2019,7 @@ def _conversation_background(req):
     choices = req.context_choices
     refs = [p.model_dump() for p in (choices.selected_publications if choices else [])]
     filters = [f.model_dump() for f in (choices.publication_filters if choices else [])]
-    library = load_paper_library()
+    library = _context_library()
     selected = resolve_references(library,refs,[],req.aid,filters)
     if not refs and (not choices or choices.publication_scope == 'eligible') and library and _is_linked_author_id(req.aid):
         affiliation = next((f['affiliation'] for f in filters if library.canonical_author(f['author_id']) == library.canonical_author(req.aid)),'all')
@@ -2048,10 +2068,11 @@ async def chat(req: ChatRequest, request: Request):
             return [_serialize_search_candidate(aid, score, nodes) for aid, score in rows]
 
         agent_model = os.environ.get("MATRIX_AGENT_MODEL", MODEL_NAME_CHAT)
-        services = ResearchTools(_find_people_by_name, _get_author_details, agent_search,
+        context_library = _context_library()
+        services = ResearchTools(_find_people_by_name, lambda aid: _get_author_details(aid, context_library=context_library), agent_search,
                                  path=_get_shortest_path, similar=similar_work_people,
                                  openalex=openalex_enabled(),
-                                 library=load_paper_library())
+                                 library=context_library)
         services.search_limit = search_limit
         agent_model = [agent_model, _CHAT_FALLBACK_MODEL]
 
@@ -2256,7 +2277,7 @@ def get_session(session_id: str, request: Request):
     session = get_chat_session(session_id, identity["orcid"])
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
-    return {"session": revalidate_session(session,load_paper_library())}
+    return {"session": revalidate_session(session,_context_library())}
 
 
 @app.delete("/api/chat-sessions/{session_id}")
@@ -2275,21 +2296,23 @@ def remove_session(session_id: str, request: Request):
 def create_session(req: ChatSessionUpsertRequest, request: Request):
     identity = _require_matrix_session_identity(request)
     focal_author_name = (req.focal_author_name or "").strip() or _get_user_name(req.aid)
+    library = _context_library()
     session = create_chat_session(
         owner_orcid=identity["orcid"],
         owner_name=identity["name"],
         focal_author_id=req.aid,
         focal_author_name=focal_author_name,
         messages=[message.model_dump() for message in req.messages],
-        state=revalidate_session({"aid":req.aid,"state":req.state},load_paper_library())["state"],
+        state=revalidate_session({"aid":req.aid,"state":req.state},library)["state"],
     )
-    return {"session": revalidate_session(session,load_paper_library())}
+    return {"session": revalidate_session(session,library)}
 
 
 @app.put("/api/chat-sessions/{session_id}")
 def save_session(session_id: str, req: ChatSessionUpsertRequest, request: Request):
     identity = _require_matrix_session_identity(request)
     focal_author_name = (req.focal_author_name or "").strip() or _get_user_name(req.aid)
+    library = _context_library()
     try:
         session = save_chat_session(
             session_id=session_id,
@@ -2299,13 +2322,13 @@ def save_session(session_id: str, req: ChatSessionUpsertRequest, request: Reques
             focal_author_id=req.aid,
             focal_author_name=focal_author_name,
             messages=[message.model_dump() for message in req.messages],
-            state=revalidate_session({"aid":req.aid,"state":req.state},load_paper_library())["state"],
+            state=revalidate_session({"aid":req.aid,"state":req.state},library)["state"],
         )
     except SessionConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None
     except PermissionError:
         raise HTTPException(status_code=403, detail="Forbidden")
-    return {"session": revalidate_session(session,load_paper_library())}
+    return {"session": revalidate_session(session,library)}
 
 
 MATCHED_PAPER_PEOPLE = 25
@@ -2601,7 +2624,7 @@ class ResolvePublicationsRequest(BaseModel):
 @app.post('/api/context-publications/resolve')
 async def resolve_context_publications(req: ResolvePublicationsRequest):
     from context_selection import resolve_references
-    library = load_paper_library()
+    library = _context_library()
     selected = await asyncio.to_thread(resolve_references,library,[r.model_dump() for r in req.references],req.legacy_titles,req.author_id,[f.model_dump() for f in req.publication_filters])
     return {'selected_publications': selected, 'snapshot_version': library.snapshot_version if library else '',
             'revision': library.correction_revision() if library else 0}
@@ -2609,10 +2632,10 @@ async def resolve_context_publications(req: ResolvePublicationsRequest):
 
 @app.get('/api/author/{aid}/publications')
 async def author_publications(aid: str, q: str = '', offset: int = 0, limit: int = 20, affiliation: str = 'all'):
-    library = load_paper_library()
-    if library is None: raise HTTPException(status_code=503,detail='Publication catalog is unavailable')
+    library = _context_library()
+    if library.snapshot is None and not is_catalog_author(aid): raise HTTPException(status_code=503,detail='Publication catalog is unavailable')
     aid = library.canonical_author(aid)
-    if not aid.isdigit() or offset < 0 or not 1 <= limit <= 100 or len(q)>200:
+    if not is_author_id(aid) or offset < 0 or not 1 <= limit <= 100 or len(q)>200:
         raise HTTPException(status_code=400,detail='Invalid publication request')
     try:
         return await asyncio.to_thread(library.publication_page,aid,q,offset,limit,affiliation)
