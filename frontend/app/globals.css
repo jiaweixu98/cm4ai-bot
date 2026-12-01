@@ -994,6 +994,24 @@ select:focus-visible,
   color: var(--matrix-danger);
 }
 
+.attachment-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  color: var(--matrix-text-2);
+  font-size: 0.82rem;
+}
+
+.attachment-status button {
+  border: 0;
+  background: transparent;
+  color: var(--matrix-accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 .attach-hint {
   margin: 0 0 8px;
   font-size: 0.7rem;

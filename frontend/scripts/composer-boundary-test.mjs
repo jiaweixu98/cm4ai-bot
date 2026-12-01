@@ -9,11 +9,13 @@ const restore=body('applySessionSnapshot','\n\n  useEffect(').replace(/, \[[^\]]
 const attach=body('handleAttachFiles','\n\n  const removeAttachment').replace(/, \[[^\]]*\]\);\s*$/,'');
 const reset=body('resetWorkflowState','\n\n  const upsertSessionSummary').replace(/, \[[^\]]*\]\);\s*$/,'');
 const composer=source.includes('const resetComposer =') ? body('resetComposer','\n  useEffect(').replace(/, \[[^\]]*\]\);\s*$/,'') : '() => {}';
+const cancel=body('cancelAttachmentReads','\n  const resetComposer').replace(/, \[\]\);\s*$/,'');
 let state,resolveRead;
 const sandbox={topicContext,ownPublicationChoices,aid:'5101834496',normalizeMessage:x=>x,setTimeout:()=>{},PHASE:{DONE:'done',IDLE:'idle'},MAX_ATTACHED_FILES:5,attachedPapers:[],AbortController,EMPTY_RESEARCH_CONTEXT:{},structuredClone,
  readAttachedFiles:()=>new Promise(r=>{resolveRead=r}),sessionRevisionsRef:{current:new Map()},sessionHydratingRef:{current:false},baselineSessionRef:{current:null},currentSessionIdRef:{current:'A'},savedFingerprintRef:{current:''},composerGenerationRef:{current:0},attachmentReadsRef:{current:new Set()}};
-for(const name of new Set((restore+attach+reset+composer).match(/\bset[A-Z]\w*/g))) if(name!=='setTimeout') sandbox[name]=value=>{const k=name.slice(3);state[k]=typeof value==='function'?value(state[k]||[]):value;};
+for(const name of new Set((restore+attach+reset+composer+cancel).match(/\bset[A-Z]\w*/g))) if(name!=='setTimeout') sandbox[name]=value=>{const k=name.slice(3);state[k]=typeof value==='function'?value(state[k]||[]):value;};
 vm.createContext(sandbox);
+sandbox.cancelAttachmentReads=vm.runInContext(`(${cancel})`,sandbox);
 sandbox.resetComposer=vm.runInContext(`(${composer})`,sandbox);
 const apply=vm.runInContext(`(${restore})`,sandbox),add=vm.runInContext(`(${attach})`,sandbox),fresh=vm.runInContext(`(${reset})`,sandbox);
 const result={attached:[{id:'A',context:'A only'}],skippedType:0,skippedSize:0,failedRead:0};
@@ -31,4 +33,22 @@ assert.equal(state.AttachedPapers.length,0,'late read after history selection mu
 pending=add([]);resolveRead(result);await pending;
 assert.equal(state.AttachedPapers[0].id,'A','same composer retains successful read');
 assert.equal(sandbox.attachmentReadsRef.current.size,0);
+state.InputValue='Keep this question';
+const readOne=add([]),finishOne=resolveRead;
+const readTwo=add([]),finishTwo=resolveRead;
+assert.equal(state.ReadingAttachments,true);
+finishOne(result); await readOne;
+assert.equal(state.ReadingAttachments,true,'one completed read cannot unlock another pending read');
+const readyCount=state.AttachedPapers.length;
+sandbox.cancelAttachmentReads();
+assert.equal(state.ReadingAttachments,false);
+assert.equal(state.InputValue,'Keep this question');
+finishTwo(result); await readTwo;
+assert.equal(state.AttachedPapers.length,readyCount,'cancelling pending reads preserves already-ready attachments');
+const failure=add([]);
+resolveRead({...result,attached:[],failedRead:1});
+await failure;
+assert.match(state.AttachmentNotice,/Could not read/);
+assert.equal(state.ReadingAttachments,false);
+assert.equal(state.InputValue,'Keep this question');
 console.log('PASS actual callbacks: history/draft isolation, New chat, repeated unsaved resets, delayed reads, same-chat attachment and cleanup');
