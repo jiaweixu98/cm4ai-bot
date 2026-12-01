@@ -123,6 +123,16 @@ class CatalogContextTests(unittest.TestCase):
         service.path.assert_not_called();service.similar.assert_not_called()
         self.assertFalse(any(e.get('source')=='coauthor_graph' for e in service.evidence.values()))
 
+    def test_indexed_coauthor_discovery_preserves_shared_cache_byte_accounting(self):
+        service=self.service()
+        result=service.explore_coauthors('1','','','',None,None)
+        self.assertEqual(result['status'],'ok')
+        snapshot=self.fixture.library
+        self.assertTrue(snapshot._explore_cache)
+        self.assertGreater(snapshot._explore_bytes,0)
+        self.assertEqual(snapshot._explore_bytes,sum(snapshot._explore_sizes.values()))
+        self.assertNotIn('_explore_bytes',self.library.__dict__)
+
     def test_current_curated_profile_resolves_by_exact_name_without_index_membership(self):
         service=self.service()
         service._person('-1',limit=0)
