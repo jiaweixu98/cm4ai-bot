@@ -3,6 +3,7 @@ import { CHAT_WINDOW } from "../lib/matrixUi";
 import { searchPeopleByName } from "../lib/api";
 import { StarterIcon, IconClose, IconPaperclip, IconSend, IconStop, IconTeam } from "./icons";
 import MessageBubble from "./MessageBubble";
+import ChatReadingList from "./ChatReadingList";
 
 export default function ChatPane({
   starters,
@@ -377,6 +378,7 @@ export default function ChatPane({
 
   return (
     <div className="panel panel-left chat-pane">
+      <ChatReadingList messages={messages} />
       <div className="sr-only" aria-live="polite">
         {phaseLabel}
       </div>
