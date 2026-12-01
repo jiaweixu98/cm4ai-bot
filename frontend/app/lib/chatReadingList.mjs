@@ -38,7 +38,7 @@ export function citedPapers(messages) {
       // Older conversations sometimes contain only a title and a publication URL.
       if (!paperSources.has(citation.source) && (citation.source || !link?.knownPaper)) continue;
       const year = /^\d{4}$/.test(String(citation.year)) ? String(citation.year) : "";
-      const titleKey = JSON.stringify([title.toLowerCase(), year]);
+      const titleKey = JSON.stringify([title.toLowerCase().normalize("NFC"), year]);
       // Work IDs shared by the library and OpenAlex identify a publication. In
       // contrast, the local paper: ID includes the author and is not a work ID.
       const work = /^(catalog_library|openalex)$/.test(citation.source) && /^work:[a-f0-9]{20}$/.test(citation.evidence_id)
