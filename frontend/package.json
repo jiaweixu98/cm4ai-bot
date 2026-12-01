@@ -6,6 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
+    "test": "node --test scripts/*-test.mjs",
     "test:saved-people": "node scripts/saved-people-test.mjs"
   },
   "dependencies": {
