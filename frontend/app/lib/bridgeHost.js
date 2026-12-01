@@ -14,17 +14,44 @@ export const BRIDGE_MSG = {
   CLOSE_FAILED: "bridge2ai-close-failed",
 };
 
-export function inBridgeIframe() {
-  try {
-    return typeof window !== "undefined" && window.parent && window.parent !== window;
-  } catch {
-    return false;
+// Production serves Graph and Chat on the same origin. Separate deployments
+// can name their graph origins when building the frontend.
+function allowedGraphOrigins() {
+  const origins = new Set([window.location.origin]);
+  const configured = process.env.NEXT_PUBLIC_GRAPH_ORIGINS || "";
+  for (const entry of configured.split(",")) {
+    try {
+      const url = new URL(entry.trim());
+      if (["https:", "http:"].includes(url.protocol)) origins.add(url.origin);
+    } catch { /* Ignore empty or malformed configuration entries. */ }
   }
+  if (["localhost", "127.0.0.1"].includes(window.location.hostname)) {
+    for (const host of ["localhost", "127.0.0.1"]) {
+      for (const port of [4173, 5173]) origins.add(`http://${host}:${port}`);
+    }
+  }
+  return origins;
+}
+
+function parentGraphOrigin() {
+  if (typeof window === "undefined" || window.parent === window) return null;
+  let parentOrigin;
+  try {
+    // Same-origin frames also work when a browser suppresses its referrer.
+    parentOrigin = window.parent.location.origin;
+  } catch {
+    try { parentOrigin = new URL(document.referrer).origin; } catch { return null; }
+  }
+  return allowedGraphOrigins().has(parentOrigin) ? parentOrigin : null;
+}
+
+export function inBridgeIframe() {
+  return Boolean(parentGraphOrigin());
 }
 
 export function postToBridge(payload) {
-  if (!inBridgeIframe()) return;
-  window.parent.postMessage(payload, "*");
+  const origin = parentGraphOrigin();
+  if (origin) window.parent.postMessage(payload, origin);
 }
 
 export function graphPagePath(path) {
@@ -37,19 +64,5 @@ export function graphPagePath(path) {
 }
 
 export function isBridgeOrigin(origin) {
-  if (!origin || typeof window === "undefined") return false;
-  if (origin === window.location.origin) return true;
-  const allowed = new Set([
-    "http://127.0.0.1:4173",
-    "http://localhost:4173",
-    "http://127.0.0.1:5173",
-    "http://localhost:5173",
-  ]);
-  if (allowed.has(origin)) return true;
-  try {
-    const referrer = document.referrer ? new URL(document.referrer).origin : "";
-    return Boolean(referrer) && origin === referrer;
-  } catch {
-    return false;
-  }
+  return Boolean(origin) && origin === parentGraphOrigin();
 }
