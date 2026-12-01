@@ -5,6 +5,10 @@ import { StarterIcon, IconClose, IconPaperclip, IconSend, IconStop, IconTeam } f
 import MessageBubble from "./MessageBubble";
 import ChatReadingList from "./ChatReadingList";
 
+function personNoun(count) {
+  return count === 1 ? "person" : "people";
+}
+
 export default function ChatPane({
   starters,
   profileName = '',
@@ -114,6 +118,8 @@ export default function ChatPane({
 
   const contextPersonSet = new Set(contextPersonIds.map(Number));
   const selectedPeople = contextPeople.filter((person) => contextPersonSet.has(Number(person.authorId)));
+  const visibleSavedPeople = savedPeople.slice(0, 5);
+  const additionalSavedCount = savedPeople.length - visibleSavedPeople.length;
   useEffect(() => {
     const query = personSearch.trim();
     if (!peoplePickerOpen || query.length < 2) {
@@ -211,7 +217,7 @@ export default function ChatPane({
             <>
               <div className="people-picker-section-label">Saved people</div>
               <div className="people-picker-list people-picker-saved-list">
-                {savedPeople.slice(0, 5).map((person) => {
+                {visibleSavedPeople.map((person) => {
                   const authorId = personId(person);
                   const included = contextPersonSet.has(authorId);
                   return (
@@ -232,8 +238,8 @@ export default function ChatPane({
                   );
                 })}
               </div>
-              {savedPeople.length > 5 && (
-                <p className="people-picker-more">{savedPeople.length - 5} more saved people. Search by name to find one.</p>
+              {additionalSavedCount > 0 && (
+                <p className="people-picker-more">{additionalSavedCount} more saved {personNoun(additionalSavedCount)}. Search by name to find one.</p>
               )}
             </>
           )}
@@ -368,7 +374,7 @@ export default function ChatPane({
           onClick={() => peoplePickerOpen ? closePeoplePicker() : setPeoplePickerOpen(true)}
         >
           <IconTeam />
-          <span>{selectedPeople.length ? `${selectedPeople.length} people` : "Add people"}</span>
+          <span>{selectedPeople.length ? `${selectedPeople.length} ${personNoun(selectedPeople.length)}` : "Add people"}</span>
         </button>
         <input
           ref={fileInputRef}
@@ -543,7 +549,7 @@ export default function ChatPane({
                 <strong>{searchPlan.query}</strong>
                 <span>
                   {searchPlan.intent === "mentor" ? "Mentor search" : "Collaborator search"}
-                  {searchPlan.contextCount > 0 ? ` · ${searchPlan.contextCount} ${searchPlan.contextCount === 1 ? "person" : "people"} selected` : ""}
+                  {searchPlan.contextCount > 0 ? ` · ${searchPlan.contextCount} ${personNoun(searchPlan.contextCount)} selected` : ""}
                 </span>
               </div>
               <div className="search-plan-actions">
