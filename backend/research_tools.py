@@ -255,7 +255,12 @@ class ResearchTools:
             allowed = self.library.eligible_work_ids(author_id,affiliation)
             if author_id == str(self.self_id) and getattr(self,'publication_scope','eligible') == 'selected':
                 allowed &= {p['work_id'] for p in getattr(self,'selected_publication_refs',[]) if p['author_id'] == author_id}
-            papers = [library_paper(p) for p in self.library.publication_page(author_id,limit=24,affiliation=affiliation)['papers'] if p['work_id'] in allowed]
+                # Explicit choices may be older than the first profile page.
+                # Resolve the selected IDs directly after applying eligibility.
+                papers = [library_paper(p) for work_id in sorted(allowed)
+                          if (p := self.library.work(work_id))]
+            else:
+                papers = [library_paper(p) for p in self.library.publication_page(author_id,limit=24,affiliation=affiliation)['papers'] if p['work_id'] in allowed]
         elif self.library is not None and hasattr(self.library, 'author_works'):
             papers = [library_paper(p) for p in self.library.author_works(author_id)[:24]]
         # A lexical ordering of the available titles, not a scientific fit score.
@@ -452,11 +457,11 @@ class ResearchTools:
         """The similar-work paper, with its abstract, as this person's cited evidence."""
         paper = None
         work_id = str(row.get("their_work_id") or "").strip()
+        if self.library is not None and hasattr(self.library, 'eligible_work_ids'):
+            if not work_id or work_id not in self.library.eligible_work_ids(author_id):
+                return None
         if self.library is not None and work_id:
-            try:
-                found = self.library.work(work_id)
-            except Exception:
-                found = None
+            found = self.library.work(work_id)
             if found and found.get("title"):
                 paper = library_paper(found)
         if paper is None and row.get("their_title"):
@@ -473,14 +478,27 @@ class ResearchTools:
         """
         self._charge("find_similar_work")
         focal = str(author_id or "").strip() or str(self.self_id or "")
+        if self.library is not None and hasattr(self.library, 'canonical_author'):
+            focal = self.library.canonical_author(focal)
         if self.similar is None:
             return {"status": "empty", "people": []}
         if not focal.isdigit():
             return {"status": "empty", "people": [], "reason": "no_focal_person"}
+        own = focal == str(self.self_id)
+        affiliation = next((f['affiliation'] for f in getattr(self, 'publication_filters', [])
+                            if own and self.library is not None and
+                            self.library.canonical_author(f['author_id']) == focal), 'all')
+        selected = own and getattr(self, 'publication_scope', 'eligible') == 'selected'
+        works = [p['work_id'] for p in getattr(self, 'selected_publication_refs', [])
+                 if str(p['author_id']) == focal] if selected else None
+        if selected and not works:
+            return {'status': 'needs_selection', 'people': [],
+                    'message': 'Select publications by this researcher, or use all eligible publications.'}
         try:
-            rows = list(self.similar(focal) or [])
+            rows = list(self.similar(focal, work_ids=works, affiliation=affiliation) or [])
         except Exception:
-            return {"status": "empty", "people": []}
+            return {"status": "unavailable", "people": [],
+                    "message": "Similar-work lookup could not finish. Please retry."}
         people = []
         for row in rows:
             other = str(row.get("author_id") or "")
@@ -490,6 +508,8 @@ class ResearchTools:
             if not person:
                 continue
             pinned = self._pin_matched_paper(other, row)
+            if not pinned:
+                continue
             papers = list(person.get("papers") or [])
             if pinned:
                 papers = [pinned] + [p for p in papers if p.get("evidence_id") != pinned.get("evidence_id")]

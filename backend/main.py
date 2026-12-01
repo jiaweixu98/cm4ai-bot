@@ -2597,7 +2597,8 @@ def _panel_name(nodes: dict, author_id: str) -> tuple[str, str]:
 _SIMILAR_PUBLIC = ("author_id", "name", "affiliation", "their_title", "their_year", "your_title", "your_year")
 
 
-def similar_work_people(author_id: str) -> list[dict]:
+def similar_work_people(author_id: str, *, work_ids: list[str] | None = None,
+                        affiliation: str = 'all') -> list[dict]:
     """People with similar papers who have not written with this person.
 
     Each row is one paper of theirs next to one paper of the focal person.
@@ -2618,15 +2619,9 @@ def similar_work_people(author_id: str) -> list[dict]:
     exclude = {int(author_id)}
     if author_id in graph:
         exclude.update(int(neighbor) for neighbor in graph.neighbors(author_id) if str(neighbor).isdigit())
-    try:
-        exclude.update(library.shared_years(int(author_id)))
-    except Exception:
-        logger.warning("Shared-paper exclusion failed for author %s", author_id)
-    try:
-        rows = index.similar_work(int(author_id), library, exclude, 8)
-    except Exception:
-        logger.warning("Similar-work lookup failed for author %s", author_id)
-        return []
+    exclude.update(library.shared_years(int(author_id)))
+    rows = index.similar_work(int(author_id), library, exclude, 8,
+                              work_ids=work_ids, affiliation=affiliation)
     people = []
     for row in rows:
         other = str(row["author_id"])
@@ -2653,7 +2648,13 @@ async def author_similar_work(aid: str):
     author_id = str(aid or "").strip()
     if not author_id.isdigit() or len(author_id) > 20:
         raise HTTPException(status_code=400, detail="Invalid author ID")
-    people = await asyncio.to_thread(similar_work_people, author_id)
+    try:
+        people = await asyncio.to_thread(similar_work_people, author_id)
+    except PublicationDecisionsUnavailable:
+        raise
+    except Exception:
+        logger.warning("Similar-work lookup failed for author %s", author_id)
+        raise HTTPException(503, "Similar-work lookup is temporarily unavailable") from None
     return {
         "author_id": author_id,
         "people": [{key: person.get(key) for key in _SIMILAR_PUBLIC} for person in people],
