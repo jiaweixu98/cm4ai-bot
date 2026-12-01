@@ -1,7 +1,5 @@
-const BACKEND = (
-  process.env.MATRIX_BACKEND_URL ||
-  "http://127.0.0.1:8100"
-).replace(/\/$/, "");
+import { chatBackendUrl } from "../../../server/chatBackend.mjs";
+const BACKEND = chatBackendUrl();
 
 function asCandidate(row) {
   const authorId = String(row?.author_id ?? row?.authorId ?? "").trim();

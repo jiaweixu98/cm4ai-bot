@@ -1,7 +1,5 @@
-const BACKEND = (
-  process.env.MATRIX_BACKEND_URL ||
-  "http://127.0.0.1:8100"
-).replace(/\/$/, "");
+import { chatBackendUrl } from "../../../server/chatBackend.mjs";
+const BACKEND = chatBackendUrl();
 
 export async function POST(request) {
   try {

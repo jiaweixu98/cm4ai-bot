@@ -1,6 +1,6 @@
 # CM4AI Frontend (Next.js)
 
-This package is the frontend for [`cm4ai-bot`](../README.md). The companion repo [`bridge2aikg`](https://github.com/jiaweixu98/bridge2aikg) owns the graph application that links into the matrix flow.
+This package is the frontend for [`cm4ai-bot`](../README.md). The companion repo [`bridge2aikg`](https://github.com/bridge2ai/bridge2aikg) owns the graph application that links into the matrix flow.
 
 ## Local Development
 
@@ -28,7 +28,7 @@ For the integrated local workspace, configure:
 
 The backend should be running on `8100`, and the graph app should be running on `4173` for end-to-end integration. Ports `3000`, `8000`, and the `/home/ubuntu` checkouts are production on the shared host.
 
-Browser API requests use the frontend's own origin and Next proxies them to `MATRIX_BACKEND_URL`. The browser does not need a private backend URL or access to port `8100`; the legacy `NEXT_PUBLIC_API_URL` value is no longer used by application requests.
+Browser API requests use the frontend's own origin and Next proxies them to `MATRIX_BACKEND_URL`. The browser does not need a private backend URL or access to port `8100`.
 
 ## Local Development With Backend
 
@@ -40,12 +40,12 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env
-MATRIX_LLM_MODE=mock uvicorn main:app --reload --host 127.0.0.1 --port 8100
+uvicorn main:app --reload --host 127.0.0.1 --port 8100
 ```
 
 If you are testing the integrated Bridge2AI flow, also run `bridge2aikg` separately on `127.0.0.1:4173`.
 
-In local development, `bridge2aikg` uses a mock ORCID session instead of real ORCID OAuth. Real ORCID login must be verified in a deployed environment.
+For fixture-only Chat UI checks, start this frontend, install the test browser with `npx playwright install chromium`, then run `CHAT_SMOKE_CHANNEL=chromium CHROME_CHANNEL=chromium npm run test:browser`. The suite intercepts application requests. Sending a message to a normally running backend uses its configured model.
 
 ## What To Test Where
 
@@ -54,7 +54,7 @@ In local development, `bridge2aikg` uses a mock ORCID session instead of real OR
   - calls to the local CM4AI backend
   - report-feedback flow against a local `bridge2aikg`
 - Test in a deployed production-like environment:
-  - real ORCID sign-in
+  - real Google and ORCID sign-in
   - callback and token exchange
   - any behavior that depends on a real ORCID identity
 
