@@ -1102,7 +1102,7 @@ export default function Home() {
   }, [addMessage, currentQuery, intent, phase, runSearch]);
 
   const handleSend = async (presetText, requestedIntent) => {
-    if (profileDefaultsLoading || phase === PHASE.GENERATING) return;
+    if (profileDefaultsLoading || phase === PHASE.GENERATING || chatAbortRef.current) return;
     const text = String(presetText ?? inputValue).trim();
     if (!text) return;
     let activeIntent = requestedIntent || inferPersonaIntent(text, intent);
@@ -1114,15 +1114,6 @@ export default function Home() {
       setInputValue("");
       return;
     }
-    try {
-      await ensureCurrentSession([...messages, normalizeMessage({ role: "user", content: text, at: Date.now() }, messages.length)]);
-    } catch (sessionError) {
-      console.error("Failed to create chat session:", sessionError);
-      setSessionStatus((prev) => ({
-        ...prev,
-        error: "Could not save this chat. Try again.",
-      }));
-    }
     setInputValue("");
     addMessage("user", text);
     setPriorInputs((prev) => [...prev.slice(-199), text]);
@@ -1133,6 +1124,18 @@ export default function Home() {
     const chatController = new AbortController();
     chatAbortRef.current = chatController;
     const submittedAttachmentIds = new Set(attachedPapers.map(paper => paper.id));
+
+    try {
+      await ensureCurrentSession([...messages, normalizeMessage({ role: "user", content: text, at: Date.now() }, messages.length)]);
+    } catch (sessionError) {
+      if (chatController.signal.aborted) return;
+      console.error("Failed to create chat session:", sessionError);
+      setSessionStatus((prev) => ({
+        ...prev,
+        error: "Could not save this chat. Try again.",
+      }));
+    }
+    if (chatController.signal.aborted) return;
 
     try {
       const result = await chatMessage({
@@ -1268,8 +1271,8 @@ export default function Home() {
         setPhase(previousPhase === PHASE.GENERATING ? PHASE.IDLE : previousPhase);
       }
     } catch (error) {
-      setAgentStatus("");
       if (chatController.signal.aborted) return;
+      setAgentStatus("");
       chatAbortRef.current = null;
       if (error?.name === "AbortError") {
         setPhase(previousPhase === PHASE.GENERATING ? PHASE.IDLE : previousPhase);
