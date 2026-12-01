@@ -8,7 +8,7 @@ import os
 import re
 import time
 from typing import Callable
-from catalog_context import is_author_id, is_catalog_author
+from catalog_context import ContextLibrary, is_author_id, is_catalog_author
 from urllib import error as urllib_error
 from urllib import parse as urllib_parse
 from urllib import request as urllib_request
@@ -349,7 +349,11 @@ class ResearchTools:
         if selected and not works:
             return {'status':'needs_selection','people':[], 'message':'Select publications by this researcher, or use all eligible publications.'}
         from paper_discovery import explore
-        result = explore(self.library,focal,specialty,institution,'',from_year,to_year,
+        # This operation only supports indexed authors. Keep all shared cache
+        # state (including byte accounting) on the original snapshot library.
+        indexed = self.library.snapshot if isinstance(self.library, ContextLibrary) else self.library
+        if indexed is None: return {'status':'unavailable','people':[]}
+        result = explore(indexed,focal,specialty,institution,'',from_year,to_year,
                          limit=limit,
                          affiliation_lookup=lambda aid: (self.details(aid) or {}).get("affiliations", []),
                          work_ids=works,publication_affiliation=affiliation)
