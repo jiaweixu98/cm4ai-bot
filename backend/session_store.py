@@ -44,6 +44,8 @@ def ensure_session_store() -> None:
 
         with get_db_conn() as conn:
             with conn.cursor() as cur:
+                # Other service processes may be initializing the same table.
+                cur.execute("SELECT pg_advisory_xact_lock(hashtext('bridge2ai.matrix_chat_sessions'), 1)")
                 cur.execute(
                     """
                     CREATE TABLE IF NOT EXISTS matrix_chat_sessions (

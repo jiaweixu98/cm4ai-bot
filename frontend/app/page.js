@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import {
   fetchAuthor,
-  fetchAuthorDetails,
+  validateShortlistCandidate,
   chatMessage,
   createChatSession,
   getChatSession,
@@ -15,14 +15,14 @@ import {
   submitErrorReport,
 } from "./lib/api";
 import { loadResearchContext, EMPTY_RESEARCH_CONTEXT, topicContext } from "./lib/researchContext.mjs";
+import { graphExploreFilters } from "./lib/graphExplore.mjs";
 import { conversationFollowUps } from "./lib/conversationFollowUps.mjs";
 import { bootstrapGraphSession } from "./lib/graphSession.mjs";
 import { contextStarters } from "./lib/contextStarters.mjs";
-import { contextChoicesForRequest, ownPublicationChoices } from "./lib/contextChoices.mjs";
+import { contextChoicesForRequest, ownPublicationChoices, MAX_CONTEXT_PEOPLE } from "./lib/contextChoices.mjs";
 import { accountSavedPeople } from "./lib/savedPeople.mjs";
 import { BRIDGE_MSG, inBridgeIframe, isBridgeOrigin, postToBridge } from "./lib/bridgeHost";
 import {
-  PERSONA_COPY,
   UNLINKED_AID,
   inferPersonaIntent,
   parseAidParam,
@@ -55,6 +55,8 @@ const PHASE = {
 
 const SESSION_TOKEN_STORAGE_KEY = "matrix_user_token";
 const RAIL_STORAGE_KEY = "matrix_history_rail";
+const MOBILE_RAIL_STORAGE_KEY = "matrix_history_overlay";
+const NARROW_LAYOUT_QUERY = "(max-width: 720px)";
 
 function sessionFingerprint(messages, state) {
   const source = JSON.stringify({ messages: Array.isArray(messages) ? messages : [], state: state || {} });
@@ -68,6 +70,12 @@ function sessionFingerprint(messages, state) {
 
 function hasUserMessage(messages) {
   return (Array.isArray(messages) ? messages : []).some((message) => message?.role === "user" && String(message?.content || "").trim());
+}
+
+function shortlistReferences(people) {
+  return people.map(person => [String(person.author_id), (person.papers || []).map(
+    paper => paper.work_id || paper.OpenAlexWork || paper.title || paper.Title
+  )]);
 }
 
 export default function Home() {
@@ -88,6 +96,8 @@ export default function Home() {
   const [graphContextPeople, setGraphContextPeople] = useState([]);
   const [graphHandoffPersonId, setGraphHandoffPersonId] = useState(null);
   const [attachedPapers, setAttachedPapers] = useState([]);
+  const [readingAttachments, setReadingAttachments] = useState(false);
+  const [attachmentNotice, setAttachmentNotice] = useState("");
   const [savedSyncNotice, setSavedSyncNotice] = useState("");
   const [profileNotice, setProfileNotice] = useState("");
   const [railOpen, setRailOpen] = useState(true);
@@ -96,6 +106,9 @@ export default function Home() {
   const [profileDefaultsLoading, setProfileDefaultsLoading] = useState(false);
   const [correctionRefresh, setCorrectionRefresh] = useState(0);
   const [exploreFilters, setExploreFilters] = useState(null);
+  const [openingGraphSearch, setOpeningGraphSearch] = useState(false);
+  const graphSearchPending = useRef(false);
+  const graphSearchTarget = useRef(null);
   const [contextChoices, setContextChoices] = useState({
     samePlace: false,
     recentYears: 0,
@@ -114,6 +127,8 @@ export default function Home() {
   const [workingContext, setWorkingContext] = useState({ goal: "", requirements: [] });
   const [currentSessionId, setCurrentSessionId] = useState(null);
   const [sessions, setSessions] = useState([]);
+  const [failedHistoryTarget, setFailedHistoryTarget] = useState(null);
+  const [openingSession, setOpeningSession] = useState(false);
   const [sessionStatus, setSessionStatus] = useState({ loading: true, saving: false, error: "" });
 
   const [currentQuery, setCurrentQuery] = useState("");
@@ -136,6 +151,8 @@ export default function Home() {
   const sessionBootstrappedRef = useRef(false);
   const sessionSaveTimerRef = useRef(null);
   const sessionCreateRef = useRef(null);
+  const sessionNavigationRef = useRef(null);
+  const documentNavigationRef = useRef(null);
   const sessionWriteQueueRef = useRef(Promise.resolve());
   const sessionRevisionsRef = useRef(new Map());
   const sessionConflictsRef = useRef(new Set());
@@ -151,21 +168,25 @@ export default function Home() {
   const entryParamsRef = useRef(null);
   const composerGenerationRef = useRef(0);
   const attachmentReadsRef = useRef(new Set());
-  const resetComposer = useCallback(() => {
-    composerGenerationRef.current += 1;
+  const cancelAttachmentReads = useCallback(() => {
     for (const controller of attachmentReadsRef.current) controller.abort();
     attachmentReadsRef.current.clear();
+    setReadingAttachments(false);
+  }, []);
+  const resetComposer = useCallback(() => {
+    composerGenerationRef.current += 1;
+    cancelAttachmentReads();
+    setQueuedFollowUp("");
+    setAttachmentNotice("");
     setAttachedPapers([]);
     setInputValue("");
-  }, []);
+  }, [cancelAttachmentReads]);
   useEffect(() => () => {
     composerGenerationRef.current += 1;
     for (const controller of attachmentReadsRef.current) controller.abort();
     attachmentReadsRef.current.clear();
   }, []);
 
-  const copy = PERSONA_COPY[intent] || PERSONA_COPY.collaborator;
-  const resultsCopy = PERSONA_COPY[searchIntent] || copy;
   const linked = aid !== UNLINKED_AID;
   const inIframe = embedded;
   const focalName = authorInfo?.name || seekerName;
@@ -177,26 +198,28 @@ export default function Home() {
   const persistRail = useCallback((open) => {
     setRailOpen(open);
     try {
-      sessionStorage.setItem(RAIL_STORAGE_KEY, open ? "open" : "closed");
+      const key = window.matchMedia(NARROW_LAYOUT_QUERY).matches ? MOBILE_RAIL_STORAGE_KEY : RAIL_STORAGE_KEY;
+      sessionStorage.setItem(key, open ? "open" : "closed");
     } catch {
       // Session storage can be unavailable in a private frame.
     }
   }, []);
 
   useEffect(() => {
-    const narrow = window.matchMedia("(max-width: 720px)");
+    const narrow = window.matchMedia(NARROW_LAYOUT_QUERY);
     const apply = () => {
       setNarrowLayout(narrow.matches);
+      let stored = "";
+      try {
+        stored = (narrow.matches && sessionStorage.getItem(MOBILE_RAIL_STORAGE_KEY))
+          || sessionStorage.getItem(RAIL_STORAGE_KEY) || "";
+      } catch {
+        // Use the default for this layout.
+      }
+      if (stored === "open" || stored === "closed") setRailOpen(stored === "open");
+      else setRailOpen(!narrow.matches);
     };
     apply();
-    let stored = "";
-    try {
-      stored = sessionStorage.getItem(RAIL_STORAGE_KEY) || "";
-    } catch {
-      stored = "";
-    }
-    if (stored === "open" || stored === "closed") setRailOpen(stored === "open");
-    else setRailOpen(!narrow.matches);
     narrow.addEventListener("change", apply);
     return () => {
       narrow.removeEventListener("change", apply);
@@ -249,7 +272,6 @@ export default function Home() {
     setRerankProgress({ done: 0, total: 0 });
     setExpandedCards({});
     setProfileNotice("");
-    setQueuedFollowUp("");
     setFollowUps([]);
   }, [resetComposer]);
 
@@ -290,8 +312,9 @@ export default function Home() {
 
   sessionSnapshotRef.current = { aid, focalName, matrixUserToken, messages, state: buildSessionStateSnapshot() };
 
-  const applySessionSnapshot = useCallback((session) => {
+  const applySessionSnapshot = useCallback((session, revealChat) => {
     resetComposer();
+    if (revealChat && window.matchMedia(NARROW_LAYOUT_QUERY).matches) setRailOpen(false);
     if (session?.id) sessionRevisionsRef.current.set(session.id, session.revision);
     setFollowUps([]); // Suggestions belong to the last live response, not another chat.
     const snapshot = session?.state || {};
@@ -304,7 +327,7 @@ export default function Home() {
     const restoredContextIds = Array.isArray(snapshot.contextPersonIds)
       ? snapshot.contextPersonIds
       : [...(Array.isArray(snapshot.mentorContextIds) ? snapshot.mentorContextIds : []), ...(Array.isArray(snapshot.teamMemberIds) ? snapshot.teamMemberIds : [])];
-    setContextPersonIds([...new Set(restoredContextIds.map(Number).filter(Number.isInteger))].slice(0, 8));
+    setContextPersonIds([...new Set(restoredContextIds.map(Number).filter(Number.isInteger))].slice(0, MAX_CONTEXT_PEOPLE));
     setGraphHandoffPersonId(null);
     setGraphContextPeople(
       (Array.isArray(snapshot.graphContextPeople) ? snapshot.graphContextPeople : [])
@@ -315,7 +338,7 @@ export default function Home() {
           source: person?.source === "matrix" ? "matrix" : "graph",
         }))
         .filter((person) => Number.isInteger(person.authorId) && person.name)
-        .slice(0, 8)
+        .slice(0, MAX_CONTEXT_PEOPLE)
     );
     setMessages(restoredMessages);
     setPhase(Array.isArray(snapshot.candidates) && snapshot.candidates.length ? PHASE.DONE : PHASE.IDLE);
@@ -348,7 +371,7 @@ export default function Home() {
     setExpandedCards(
       snapshot.expandedCards && typeof snapshot.expandedCards === "object" ? snapshot.expandedCards : {}
     );
-    setExploreFilters(snapshot.exploreFilters || null);
+    setExploreFilters(graphExploreFilters(snapshot.exploreFilters));
     const restoredChoices = snapshot.contextChoices && typeof snapshot.contextChoices === "object" ? snapshot.contextChoices : {};
     setContextChoices({
       personalContext: topicContext(restoredChoices.personalContext?.topics, restoredChoices.personalContext?.useInterests !== false),
@@ -519,7 +542,7 @@ export default function Home() {
             signal: controller.signal,
           });
           if (cancelled) return;
-          applySessionSnapshot(latestPayload.session);
+          applySessionSnapshot(latestPayload.session, Boolean(requestedSession));
         } else {
           resetWorkflowState(initialPersonalContext);
         }
@@ -613,35 +636,31 @@ export default function Home() {
       .filter(Boolean);
   }, [contextPersonIds, graphContextPeople, savedPeople]);
 
-  const candidateReferenceKey = JSON.stringify(candidates.map(p => [String(p.author_id), (p.papers || []).map(w => w.work_id || w.OpenAlexWork || w.title)]));
+  const [shortlistCheck, setShortlistCheck] = useState(null);
+  const [shortlistAttempt, setShortlistAttempt] = useState(0);
+  const validationKey = JSON.stringify([currentSessionId, correctionRefresh, shortlistAttempt, shortlistReferences(candidates)]);
+  const shortlistStatus = shortlistCheck?.key === validationKey ? shortlistCheck.status : "checking";
   useEffect(() => {
     if (!candidates.length) return;
     const controller = new AbortController();
-    const original = candidates;
-    Promise.all(original.map(async person => {
-      const details = await fetchAuthorDetails(person.author_id, controller.signal);
-      const references = (person.papers || []).filter(p => p.work_id || p.OpenAlexWork)
-        .map(p => ({author_id:String(person.author_id),work_id:p.work_id || p.OpenAlexWork}));
-      const response = await fetch(matrixApiPath('/api/context-publications/resolve'), {method:'POST',
-        headers:{'Content-Type':'application/json'},signal:controller.signal,
-        body:JSON.stringify({author_id:String(person.author_id),references,
-          legacy_titles:(person.papers || []).filter(p => !p.work_id && !p.OpenAlexWork).map(p => p.title || p.Title)})});
-      if(!response.ok) throw new Error('Publication validation failed');
-      const live=(await response.json()).selected_publications || [];
-      const papers=(person.papers || []).flatMap(p => {
-        const match=live.find(w => w.work_id===(p.work_id || p.OpenAlexWork) || (!p.work_id && !p.OpenAlexWork && w.title===(p.title || p.Title)));
-        return match ? [{...p,work_id:match.work_id,title:match.title,year:match.year}] : [];
-      });
-      return papers.length ? {...person,name:details.name,affiliation:details.affiliation || '',papers} : null;
-    })).then(rows => {
-      if(controller.signal.aborted) return;
-      setCandidates(current => JSON.stringify(current.map(p => [String(p.author_id),(p.papers || []).map(w => w.work_id || w.OpenAlexWork || w.title)]))===candidateReferenceKey ? rows.filter(Boolean) : current);
-      const changed=original.filter((person,i) => !rows[i] || rows[i].papers.length!==(person.papers || []).length);
-      if(changed.length) setRerankedMap(current => Object.fromEntries(Object.entries(current).map(([id,value]) =>
-        [id,changed.some(p => String(p.author_id)===id) ? {...value,explanation:'',justification:''} : value])));
-    }).catch(() => {if(!controller.signal.aborted) setCandidates([]);});
+    Promise.all(candidates.map(person => validateShortlistCandidate(person, controller.signal))).then(rows => {
+      if (controller.signal.aborted) return;
+      const valid = rows.filter(Boolean);
+      setCandidates(valid);
+      const changed = new Set(candidates.filter((person, i) =>
+        !rows[i] || rows[i].papers.length !== (person.papers || []).length
+      ).map(person => String(person.author_id)));
+      if (changed.size) {
+        setRerankedMap(current => Object.fromEntries(Object.entries(current).map(([id, value]) =>
+          [id, changed.has(id) ? { ...value, explanation: "", justification: "" } : value]
+        )));
+      }
+      setShortlistCheck({ key: validationKey, status: "ready" });
+    }).catch(() => {
+      if (!controller.signal.aborted) setShortlistCheck({ key: validationKey, status: "failed" });
+    });
     return () => controller.abort();
-  }, [candidateReferenceKey,currentSessionId,correctionRefresh]);
+  }, [validationKey]);
 
   const addMessage = useCallback((role, content, extra = {}) => {
     setMessages((prev) => [
@@ -756,29 +775,64 @@ export default function Home() {
     addMessage("assistant", "Stopped.", { stopped: true });
   }, [addMessage, candidates.length]);
 
-  const startNewSession = useCallback(async () => {
-    setProfileDefaultsLoading(true);
-    let personalContext;
-    try { personalContext = await loadResearchContext(); }
-    catch { setProfileNotice('Could not load your profile. New chat was not opened; please retry.'); setProfileDefaultsLoading(false); return; }
-    savedFingerprintRef.current = "";
-    baselineSessionRef.current = null;
-    currentSessionIdRef.current = null;
-    setCurrentSessionId(null);
-    resetWorkflowState(personalContext);
-    setProfileDefaultsLoading(false);
-  }, [resetWorkflowState]);
+  useEffect(() => () => sessionNavigationRef.current?.abort(), []);
 
-  const handleNewSession = useCallback(async () => {
-    if (phase === PHASE.GENERATING || phase === PHASE.SEARCHING || phase === PHASE.RERANKING) {
-      setPendingConfirm({ type: "new" });
-      return;
+  const cancelSessionNavigation = useCallback(() => {
+    if (!sessionNavigationRef.current) return;
+    if (documentNavigationRef.current === sessionNavigationRef.current) {
+      window.stop();
+      documentNavigationRef.current = null;
     }
+    sessionNavigationRef.current.abort();
+    sessionNavigationRef.current = null;
+    setOpeningSession(false);
+    setProfileDefaultsLoading(false);
+    setSessionStatus(prev => ({ ...prev, loading: false }));
+  }, []);
+
+  // A cross-intent navigation owns the old composer until its document is left.
+  // Browser Back can restore that document from the back-forward cache.
+  useEffect(() => {
+    const restore = event => {
+      if (!event.persisted) return;
+      documentNavigationRef.current = null;
+      cancelSessionNavigation();
+    };
+    window.addEventListener("pageshow", restore);
+    return () => window.removeEventListener("pageshow", restore);
+  }, [cancelSessionNavigation]);
+
+  const beginSessionNavigation = useCallback(() => {
+    cancelSessionNavigation();
+    const controller = new AbortController();
+    sessionNavigationRef.current = controller;
+    setOpeningSession(true);
+    setContextOpen(false);
+    return controller;
+  }, [cancelSessionNavigation]);
+
+  const finishSessionNavigation = useCallback((controller) => {
+    if (!controller || sessionNavigationRef.current !== controller) return;
+    sessionNavigationRef.current = null;
+    setOpeningSession(false);
+  }, []);
+
+  const startNewSession = useCallback(async (signal) => {
+    setProfileDefaultsLoading(true);
     try {
-      await persistSessionNow();
-      startNewSession();
-    } catch { /* Keep the unsaved conversation open for retry. */ }
-  }, [persistSessionNow, phase, startNewSession]);
+      const personalContext = await loadResearchContext(signal);
+      if (signal.aborted) return;
+      savedFingerprintRef.current = "";
+      baselineSessionRef.current = null;
+      currentSessionIdRef.current = null;
+      setCurrentSessionId(null);
+      resetWorkflowState(personalContext);
+    } catch {
+      if (!signal.aborted) setProfileNotice('Could not load your profile. New chat was not opened; please retry.');
+    } finally {
+      if (!signal.aborted) setProfileDefaultsLoading(false);
+    }
+  }, [resetWorkflowState]);
 
   const navigateToSession = useCallback((targetIntent, sessionId) => {
     const params = new URLSearchParams(window.location.search);
@@ -790,44 +844,56 @@ export default function Home() {
     window.location.assign(`${window.location.pathname}?${params.toString()}`);
   }, []);
 
-  const handleSelectSession = useCallback(
-    async (sessionId) => {
-      if (!matrixUserToken || !sessionId) return;
-      if (sessionId === currentSessionIdRef.current) return;
-      const selected = sessions.find((item) => item.id === sessionId);
-      const selectedIntent = selected?.intent === "mentor" || selected?.intent === "collaborator" ? selected.intent : null;
-      if (selectedIntent && selectedIntent !== intent) {
-        if (phase === PHASE.GENERATING || phase === PHASE.SEARCHING || phase === PHASE.RERANKING) {
-          setPendingConfirm({ type: "switch", sessionId, sessionIntent: selectedIntent });
-          return;
-        }
-        try {
-          await persistSessionNow();
-          navigateToSession(selectedIntent, sessionId);
-        } catch { /* Keep the current chat open for retry. */ }
-        return;
+  const changeSession = useCallback(async (target) => {
+    const controller = beginSessionNavigation();
+    const { signal } = controller;
+    try {
+      try { await persistSessionNow(); } catch { return; }
+      if (signal.aborted) return;
+      if (target.type === "new") {
+        await startNewSession(signal);
+      } else if (target.sessionIntent && target.sessionIntent !== intent) {
+        navigateToSession(target.sessionIntent, target.sessionId);
+        documentNavigationRef.current = controller;
+      } else {
+        setSessionStatus(prev => ({ ...prev, loading: true, error: "" }));
+        const payload = await getChatSession({ sessionId: target.sessionId, authToken: matrixUserToken, signal });
+        if (signal.aborted) return;
+        applySessionSnapshot(payload.session, true);
+        setSessionStatus(prev => ({ ...prev, loading: false }));
       }
-      if (phase === PHASE.GENERATING || phase === PHASE.SEARCHING || phase === PHASE.RERANKING) {
-        setPendingConfirm({ type: "switch", sessionId });
-        return;
-      }
-      try {
-        await persistSessionNow();
-        setSessionStatus((prev) => ({ ...prev, loading: true, error: "" }));
-        const payload = await getChatSession({ sessionId, authToken: matrixUserToken });
-        applySessionSnapshot(payload.session);
-        setSessionStatus((prev) => ({ ...prev, loading: false }));
-      } catch (error) {
-        console.error("Failed to load chat session:", error);
-        setSessionStatus((prev) => ({
-          ...prev,
-          loading: false,
-          error: "Could not load that chat.",
-        }));
-      }
-    },
-    [applySessionSnapshot, intent, matrixUserToken, navigateToSession, persistSessionNow, phase, sessions]
-  );
+    } catch (error) {
+      if (signal.aborted) return;
+      console.error("Failed to load chat session:", error);
+      setFailedHistoryTarget(target);
+      setSessionStatus(prev => ({ ...prev, loading: false }));
+      setRailOpen(true);
+    } finally {
+      if (documentNavigationRef.current !== controller) finishSessionNavigation(controller);
+    }
+  }, [applySessionSnapshot, beginSessionNavigation, finishSessionNavigation, intent, matrixUserToken, navigateToSession, persistSessionNow, startNewSession]);
+
+  const requestSessionChange = useCallback((target) => {
+    setFailedHistoryTarget(null);
+    if (target.type === "switch" && target.sessionId === currentSessionIdRef.current) {
+      cancelSessionNavigation();
+      setPendingConfirm(null);
+      return;
+    }
+    if (phase === PHASE.GENERATING || phase === PHASE.SEARCHING || phase === PHASE.RERANKING) {
+      cancelSessionNavigation();
+      setPendingConfirm(target);
+      return;
+    }
+    return changeSession(target);
+  }, [cancelSessionNavigation, changeSession, phase]);
+
+  const handleSelectSession = (sessionId) => {
+    if (!matrixUserToken || !sessionId) return;
+    const selected = sessions.find(item => item.id === sessionId);
+    const sessionIntent = selected?.intent === "mentor" || selected?.intent === "collaborator" ? selected.intent : null;
+    return requestSessionChange({ type: "switch", sessionId, sessionIntent });
+  };
 
   const requestRemoveSession = useCallback((sessionId) => {
     if (matrixUserToken && sessionId) setPendingConfirm({type:'remove',sessionId});
@@ -838,6 +904,7 @@ export default function Home() {
     hiddenSessionIdsRef.current.add(sessionId);
     const active = sessionId === currentSessionIdRef.current;
     const snapshot = sessionSnapshotRef.current;
+    const navigation = active ? beginSessionNavigation() : null;
     if (active) {
       if (sessionSaveTimerRef.current) window.clearTimeout(sessionSaveTimerRef.current);
       handleStop();
@@ -851,13 +918,19 @@ export default function Home() {
       }
       await removeChatSession({ sessionId, authToken: matrixUserToken });
       setSessions(prev => prev.filter(session => session.id !== sessionId));
-      if (active) startNewSession();
+      setFailedHistoryTarget(current => current?.sessionId === sessionId ? null : current);
+      if (navigation?.signal.aborted) return;
+      if (active) await startNewSession(navigation.signal);
+      if (navigation?.signal.aborted) return;
       setSessionStatus(prev => ({ ...prev, loading: false, saving: false }));
     } catch (error) {
       hiddenSessionIdsRef.current.delete(sessionId);
+      if (navigation?.signal.aborted) return;
       setSessionStatus(prev => ({ ...prev, loading: false, saving: false, error: error.message }));
+    } finally {
+      finishSessionNavigation(navigation);
     }
-  }, [matrixUserToken, handleStop, startNewSession]);
+  }, [beginSessionNavigation, finishSessionNavigation, matrixUserToken, handleStop, startNewSession]);
 
   const confirmPending = useCallback(async () => {
     const pending = pendingConfirm;
@@ -865,31 +938,8 @@ export default function Home() {
     if (!pending) return;
     if (pending.type === 'remove') {await handleRemoveSession(pending.sessionId);return;}
     handleStop();
-    try { await persistSessionNow(); } catch { return; }
-    if (pending.type === "new") {
-      startNewSession();
-      return;
-    }
-    if (pending.type === "switch" && pending.sessionId) {
-      if (pending.sessionIntent && pending.sessionIntent !== intent) {
-        navigateToSession(pending.sessionIntent, pending.sessionId);
-        return;
-      }
-      try {
-        setSessionStatus((prev) => ({ ...prev, loading: true, error: "" }));
-        const payload = await getChatSession({ sessionId: pending.sessionId, authToken: matrixUserToken });
-        applySessionSnapshot(payload.session);
-        setSessionStatus((prev) => ({ ...prev, loading: false }));
-      } catch (error) {
-        console.error("Failed to load chat session:", error);
-        setSessionStatus((prev) => ({
-          ...prev,
-          loading: false,
-          error: "Could not load that chat.",
-        }));
-      }
-    }
-  }, [applySessionSnapshot, handleRemoveSession, handleStop, intent, matrixUserToken, navigateToSession, pendingConfirm, persistSessionNow, startNewSession]);
+    await changeSession(pending);
+  }, [changeSession, handleRemoveSession, handleStop, pendingConfirm]);
 
   useEffect(() => {
     if (!sessionBootstrappedRef.current) return;
@@ -940,6 +990,7 @@ export default function Home() {
   }, [matrixUserToken, persistSessionNow, upsertSessionSummary]);
 
   const shortlistForChat = useCallback((activeIntent = intent) => {
+    if (shortlistStatus !== "ready") return [];
     return candidates.slice(0, AGENT_RESULT_LIMIT).map((candidate) => {
       const ranked = rerankedMap[candidate.author_id] || {};
       return {
@@ -949,11 +1000,11 @@ export default function Home() {
         justification: ranked.justification || "",
         hops: ranked.hops,
         mutual_coauthors: ranked.mutual_coauthors || [],
-        papers: ranked.papers || candidate.papers || [],
+        papers: candidate.papers || [],
         intent: activeIntent,
       };
     });
-  }, [candidates, intent, rerankedMap]);
+  }, [candidates, intent, rerankedMap, shortlistStatus]);
 
   const runRerank = useCallback(
     async (cands, activeIntent = intent, queryOverride = "") => {
@@ -1030,7 +1081,6 @@ export default function Home() {
       searchAbortRef.current = searchController;
       setSearchIntent(activeIntent);
       setRerankError(false);
-      const attachedCount = attachedPapers.length;
       const { candidates: cands } = await searchCandidates({
         aid: linked ? aid : UNLINKED_AID,
         query: currentQuery,
@@ -1062,11 +1112,8 @@ export default function Home() {
           : "";
       addMessage(
         "assistant",
-        attachedCount > 0
-          ? `Researchers for "${currentQuery}". Your one-time attachment${attachedCount === 1 ? "" : "s"} helped frame this request.${teamContext}`
-          : `Researchers for "${currentQuery}".${teamContext}`
+        `Researchers for "${currentQuery}".${teamContext}`
       );
-      setAttachedPapers([]);
       setPhase(PHASE.RERANKING);
       runRerank(nextCandidates, activeIntent);
     } catch (error) {
@@ -1082,7 +1129,6 @@ export default function Home() {
   }, [
     addMessage,
     aid,
-    attachedPapers,
     candidates.length,
     currentQuery,
     researchPlan,
@@ -1095,16 +1141,22 @@ export default function Home() {
 
   const handleConfirmSearchPlan = useCallback(() => {
     if (!currentQuery || phase !== PHASE.AWAITING_CONFIRM) return;
+    if (readingAttachments || attachmentReadsRef.current.size) return;
+    if (attachedPapers.length) {
+      void handleSendRef.current?.("Search this plan using the attached context.");
+      return;
+    }
     addMessage("user", "Search this plan.");
     addMessage("assistant", "Searching now.");
     setPhase(PHASE.SEARCHING);
     void runSearch(intent);
-  }, [addMessage, currentQuery, intent, phase, runSearch]);
+  }, [addMessage, attachedPapers.length, currentQuery, intent, phase, readingAttachments, runSearch]);
 
   const handleSend = async (presetText, requestedIntent) => {
-    if (profileDefaultsLoading || phase === PHASE.GENERATING) return;
+    if (sessionNavigationRef.current) return;
+    if (profileDefaultsLoading || phase === PHASE.GENERATING || chatAbortRef.current) return;
     const text = String(presetText ?? inputValue).trim();
-    if (!text) return;
+    if (!text || readingAttachments || attachmentReadsRef.current.size) return;
     let activeIntent = requestedIntent || inferPersonaIntent(text, intent);
     if (activeIntent !== intent) {
       setIntent(activeIntent);
@@ -1114,16 +1166,8 @@ export default function Home() {
       setInputValue("");
       return;
     }
-    try {
-      await ensureCurrentSession([...messages, normalizeMessage({ role: "user", content: text, at: Date.now() }, messages.length)]);
-    } catch (sessionError) {
-      console.error("Failed to create chat session:", sessionError);
-      setSessionStatus((prev) => ({
-        ...prev,
-        error: "Could not save this chat. Try again.",
-      }));
-    }
     setInputValue("");
+    setAttachmentNotice("");
     addMessage("user", text);
     setPriorInputs((prev) => [...prev.slice(-199), text]);
 
@@ -1133,6 +1177,18 @@ export default function Home() {
     const chatController = new AbortController();
     chatAbortRef.current = chatController;
     const submittedAttachmentIds = new Set(attachedPapers.map(paper => paper.id));
+
+    try {
+      await ensureCurrentSession([...messages, normalizeMessage({ role: "user", content: text, at: Date.now() }, messages.length)]);
+    } catch (sessionError) {
+      if (chatController.signal.aborted) return;
+      console.error("Failed to create chat session:", sessionError);
+      setSessionStatus((prev) => ({
+        ...prev,
+        error: "Could not save this chat. Try again.",
+      }));
+    }
+    if (chatController.signal.aborted) return;
 
     try {
       const result = await chatMessage({
@@ -1168,11 +1224,11 @@ export default function Home() {
         setResearchPlan(result.research_plan);
       }
 
+      if (!result.recovered) {
+        setAttachedPapers(current => current.filter(paper => !submittedAttachmentIds.has(paper.id)));
+      }
       if (result.action === "agent") {
-        if (!result.recovered) {
-          setAttachedPapers(current => current.filter(paper => !submittedAttachmentIds.has(paper.id)));
-        }
-        if (result.explore_filters) setExploreFilters(result.explore_filters);
+        if (result.explore_filters) setExploreFilters(graphExploreFilters(result.explore_filters));
         else if (result.result_update !== "keep") setExploreFilters(null);
         setAgentStatus("");
         const newResults = Array.isArray(result.shortlist) && result.shortlist.length > 0
@@ -1242,6 +1298,7 @@ export default function Home() {
         setPhase(PHASE.SEARCHING);
         await runSearch(activeIntent);
       } else if (result.action === "search") {
+        setExploreFilters(null);
         const query = result.query;
         const justification = result.justification || "";
         setShortlistKind("");
@@ -1268,8 +1325,8 @@ export default function Home() {
         setPhase(previousPhase === PHASE.GENERATING ? PHASE.IDLE : previousPhase);
       }
     } catch (error) {
-      setAgentStatus("");
       if (chatController.signal.aborted) return;
+      setAgentStatus("");
       chatAbortRef.current = null;
       if (error?.name === "AbortError") {
         setPhase(previousPhase === PHASE.GENERATING ? PHASE.IDLE : previousPhase);
@@ -1283,55 +1340,38 @@ export default function Home() {
   handleSendRef.current = handleSend;
 
   useEffect(() => {
-    if (!queuedFollowUp) return;
+    if (!queuedFollowUp || readingAttachments || attachmentReadsRef.current.size) return;
     if (phase === PHASE.GENERATING || phase === PHASE.SEARCHING || phase === PHASE.RERANKING) return;
     const text = queuedFollowUp;
     setQueuedFollowUp("");
     void handleSendRef.current?.(text);
-  }, [phase, queuedFollowUp]);
+  }, [phase, queuedFollowUp, readingAttachments]);
 
   const isLoading = profileDefaultsLoading || phase === PHASE.GENERATING || phase === PHASE.SEARCHING || phase === PHASE.RERANKING;
   const canStop = isLoading && !profileDefaultsLoading;
-
-  const orderedCandidates = useMemo(() => {
-    return candidates;
-  }, [candidates]);
 
   const savedIds = useMemo(
     () => new Set(savedPeople.map((person) => Number(person.authorId))),
     [savedPeople]
   );
 
-  const toggleContextPerson = useCallback((authorId) => {
-    const value = Number(authorId);
-    if (!Number.isInteger(value)) return;
-    setContextPersonIds((current) => {
-      if (current.includes(value)) return current.filter((id) => id !== value);
-      if (current.length >= 8) {
-        setProfileNotice("Add up to 8 saved people to this chat.");
-        return current;
-      }
-      return [...current, value];
-    });
+  const removeContextPerson = useCallback((authorId) => {
+    setContextPersonIds(current => current.filter(id => id !== authorId));
+    setGraphContextPeople(current => current.filter(person => person.authorId !== authorId));
   }, []);
 
   const addContextPerson = useCallback((person) => {
     const authorId = Number(person?.authorId ?? person?.author_id);
     const name = String(person?.name || "").trim();
-    if (!Number.isInteger(authorId) || !name) return;
-    setGraphContextPeople((current) => [
+    if (!Number.isInteger(authorId) || !name || contextPersonIds.includes(authorId)) return;
+    if (contextPersonIds.length >= MAX_CONTEXT_PEOPLE) return;
+
+    setGraphContextPeople(current => [
+      ...current.filter(item => contextPersonIds.includes(item.authorId)),
       { authorId, name, affiliation: String(person?.affiliation || "").trim(), source: "matrix" },
-      ...current.filter((item) => Number(item.authorId) !== authorId),
-    ].slice(0, 8));
-    setContextPersonIds((current) => {
-      if (current.includes(authorId)) return current;
-      if (current.length >= 8) {
-        setProfileNotice("Add up to 8 people to this chat.");
-        return current;
-      }
-      return [...current, authorId];
-    });
-  }, []);
+    ]);
+    setContextPersonIds([...contextPersonIds, authorId]);
+  }, [contextPersonIds]);
 
   const handleUseStarter = useCallback((starter) => {
     const nextIntent = starter?.intent === "mentor" ? "mentor" : "collaborator";
@@ -1362,16 +1402,20 @@ export default function Home() {
     const generation = composerGenerationRef.current;
     const controller = new AbortController();
     attachmentReadsRef.current.add(controller);
+    setReadingAttachments(true);
+    setAttachmentNotice("");
     let result;
     try {
       result = await readAttachedFiles(fileList, attachedPapers.length, controller.signal);
-    } catch (error) {
-      if (error?.name !== "AbortError" && generation === composerGenerationRef.current) {
-        setProfileNotice("Could not read the attachment. Please retry.");
+    } catch {
+      if (!controller.signal.aborted && generation === composerGenerationRef.current) {
+        setAttachmentNotice("Could not read the attachment. Please retry.");
       }
       return;
     } finally {
-      attachmentReadsRef.current.delete(controller);
+      if (attachmentReadsRef.current.delete(controller)) {
+        setReadingAttachments(attachmentReadsRef.current.size > 0);
+      }
     }
     if (controller.signal.aborted || generation !== composerGenerationRef.current) return;
     const { attached, skippedType, skippedSize, failedRead } = result;
@@ -1381,8 +1425,8 @@ export default function Home() {
     const notices = [];
     const skipped = skippedType + skippedSize;
     if (skipped > 0) notices.push(`Skipped ${skipped} file${skipped === 1 ? "" : "s"}: use PDF or Word under 10 MB, or .txt, .md or .tex under 200 KB.`);
-    if (failedRead > 0) notices.push(`Could not read ${failedRead} file${failedRead === 1 ? "" : "s"}. The upload or text extraction failed; retry or attach a text version.`);
-    if (notices.length) setProfileNotice(notices.join(" "));
+    if (failedRead > 0) notices.push(`Could not read ${failedRead} file${failedRead === 1 ? "" : "s"}. Try again, attach a text version, or send without it.`);
+    if (notices.length) setAttachmentNotice(notices.join(" "));
 
   }, [attachedPapers.length]);
 
@@ -1427,6 +1471,42 @@ export default function Home() {
     setSavedPeople((prev) => [person, ...prev.filter((item) => Number(item.authorId) !== authorId)]);
     setSavedPeopleReady(true);
     setProfileNotice("Saved on this device. Account sync status is shown below.");
+  };
+
+  const graphFilters = inIframe && inBridgeIframe() ? graphExploreFilters(exploreFilters, contextChoices, aid) : null;
+  const graphFilterKey = graphFilters ? JSON.stringify(graphFilters) : null;
+  const unfinishedDraft = Boolean(inputValue.trim() || attachedPapers.length || readingAttachments || queuedFollowUp);
+  graphSearchTarget.current = openingSession || isLoading || unfinishedDraft ? null : graphFilterKey;
+
+  const openGraphSearch = async () => {
+    if (!graphFilters || graphSearchPending.current || sessionNavigationRef.current) return;
+    if (!matrixUserToken) {
+      setProfileNotice("Sign in to save this chat before opening the graph.");
+      return;
+    }
+    if (unfinishedDraft) {
+      setProfileNotice("Send or clear your draft and attachments before opening the graph.");
+      return;
+    }
+    const generation = composerGenerationRef.current;
+    const snapshot = sessionSnapshotRef.current;
+    const fingerprint = sessionFingerprint(snapshot.messages, snapshot.state);
+    graphSearchPending.current = true;
+    setOpeningGraphSearch(true);
+    try {
+      const sessionId = await persistSessionNow();
+      const latest = sessionSnapshotRef.current;
+      if (sessionId && sessionId === currentSessionIdRef.current && generation === composerGenerationRef.current &&
+          !sessionNavigationRef.current && graphSearchTarget.current === graphFilterKey &&
+          sessionFingerprint(latest.messages, latest.state) === fingerprint) {
+        postToBridge({ type: BRIDGE_MSG.EXPLORE, filters: graphFilters });
+      }
+    } catch {
+      setProfileNotice("Could not save this conversation. Please retry before opening the graph.");
+    } finally {
+      graphSearchPending.current = false;
+      setOpeningGraphSearch(false);
+    }
   };
 
   const returnToGraph = useCallback(async () => {
@@ -1491,7 +1571,7 @@ export default function Home() {
           phase,
           current_query: currentQuery || null,
           candidate_count: candidates.length,
-          top_candidate_id: orderedCandidates[0]?.author_id || null,
+          top_candidate_id: candidates[0]?.author_id || null,
         },
       });
         setReportStatus("Thanks! Your feedback has been recorded.");
@@ -1513,7 +1593,7 @@ export default function Home() {
       setRailOpen((open) => {
         if (!narrowLayout || !open) return open;
         try {
-          sessionStorage.setItem(RAIL_STORAGE_KEY, "closed");
+          sessionStorage.setItem(MOBILE_RAIL_STORAGE_KEY, "closed");
         } catch {
           // Ignore storage failures; the rail still closes.
         }
@@ -1537,9 +1617,9 @@ export default function Home() {
   const selectedContextNames = contextPeople.map((person) => person.name);
   const inlineResults = hasResultWorkspace ? (
     <ResultsWorkspace
-      copy={resultsCopy}
       candidates={candidates}
-      orderedCandidates={orderedCandidates}
+      validationStatus={shortlistStatus}
+      onRetryValidation={() => setShortlistAttempt(value => value + 1)}
       rerankedMap={rerankedMap}
       phase={phase}
       currentQuery={currentQuery}
@@ -1557,6 +1637,9 @@ export default function Home() {
   ) : null;
 
   const showRail = railOpen || !narrowLayout;
+  const retryHistory = failedHistoryTarget && !sessionStatus.error;
+  const historyStatus = retryHistory
+    ? { ...sessionStatus, error: "Could not load that chat.", conflict: false } : sessionStatus;
 
   return (
     <div className={shellClass}>
@@ -1564,17 +1647,17 @@ export default function Home() {
         <HistorySidebar
           sessions={sessions}
           currentSessionId={currentSessionId}
-          sessionStatus={sessionStatus}
+          sessionStatus={historyStatus}
           signedIn={Boolean(matrixUserToken)}
           isLoading={isLoading}
           expanded={railOpen}
           overlay={narrowLayout && railOpen}
           onToggle={() => persistRail(!railOpen)}
-          onNewSession={handleNewSession}
-          onRetry={retrySession}
+          onNewSession={() => requestSessionChange({ type: "new" })}
+          onRetry={retryHistory ? () => requestSessionChange(failedHistoryTarget) : retrySession}
           onRemoveSession={requestRemoveSession}
           onSelectSession={(sessionId) => {
-            if (narrowLayout) persistRail(false);
+            if (narrowLayout) setRailOpen(false);
             handleSelectSession(sessionId);
           }}
         />
@@ -1594,16 +1677,17 @@ export default function Home() {
         onOpenFocal={() => openProfile(aid)}
         onToggleSidebar={() => persistRail(true)}
         contextOpen={contextOpen}
-        onManageContext={() => setContextOpen(open => !open)}
+        onManageContext={openingSession ? undefined : () => setContextOpen(open => !open)}
         onReturnToGraph={inIframe ? returnToGraph : undefined}
       />
 
       {contextOpen && <YouCard
-        signedIn={Boolean(matrixUserToken)} linked={linked} aid={aid} authorInfo={authorInfo} seekerName={seekerName}
-        savedPeople={savedPeople} choices={contextChoices} onChoices={setContextChoices} onOpenProfile={openProfile} people={contextPeople}
+        linked={linked} aid={aid} authorInfo={authorInfo} seekerName={seekerName}
+        choices={contextChoices} onChoices={setContextChoices} onOpenProfile={openProfile} people={contextPeople}
         workingContext={workingContext} attachments={attachedPapers} onClose={() => setContextOpen(false)} />}
 
-      <div className={`workspace ${workspaceClass}`}>
+      {openingSession && <div className="chat-startup-status" role="status">Opening chat…</div>}
+      <div className={`workspace ${workspaceClass}`} hidden={openingSession}>
         <ChatPane
           starters={starters}
           profileName={linked ? authorInfo?.name || "" : ""}
@@ -1616,19 +1700,28 @@ export default function Home() {
           inputValue={inputValue}
           setInputValue={setInputValue}
           attachedPapers={attachedPapers}
+          readingAttachments={readingAttachments}
+          attachmentNotice={attachmentNotice}
+          onCancelAttachmentReads={cancelAttachmentReads}
+          onDismissAttachmentNotice={() => setAttachmentNotice("")}
           onAttachFiles={handleAttachFiles}
           onRemoveAttachment={removeAttachment}
           savedPeople={savedPeople}
           contextPeople={contextPeople}
           contextPersonIds={contextPersonIds}
-          onToggleContextPerson={toggleContextPerson}
+          onRemoveContextPerson={removeContextPerson}
           intent={intent}
           onAddContextPerson={addContextPerson}
           onSavePerson={savePerson}
           onUseStarter={handleUseStarter}
           resultsWorkspace={inlineResults}
+          graphSearchAction={graphFilters && (
+            <button type="button" className="ghost-btn" disabled={isLoading || openingGraphSearch} onClick={openGraphSearch}>
+              {openingGraphSearch ? "Saving chat…" : "Explore in graph"}
+            </button>
+          )}
           notice={savedSyncNotice || profileNotice}
-          onDismissNotice={() => setProfileNotice("")}
+          onDismissNotice={() => savedSyncNotice ? setSavedSyncNotice("") : setProfileNotice("")}
           suggestedPrompts={suggestedPrompts}
           draftPrompts={graphHandoffDraftPrompts}
           searchPlan={phase === PHASE.AWAITING_CONFIRM && currentQuery ? {
@@ -1646,7 +1739,6 @@ export default function Home() {
           onStop={handleStop}
           onRetry={handleSend}
           onReport={(content) => openReportModal("author-info", content)}
-          citations={orderedCandidates.flatMap((candidate) => rerankedMap[candidate.author_id]?.papers || candidate.papers || []).slice(0, 8)}
         />
 
       </div>

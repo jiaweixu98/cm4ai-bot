@@ -2,9 +2,9 @@ import CandidateCard from "./CandidateCard";
 import { stageForPhase } from "../lib/matrixUi";
 
 export default function ResultsWorkspace({
-  copy,
   candidates,
-  orderedCandidates,
+  validationStatus,
+  onRetryValidation,
   rerankedMap,
   phase,
   currentQuery,
@@ -22,6 +22,16 @@ export default function ResultsWorkspace({
   const stage = stageForPhase(phase);
   const resultHeading = heading || (isCollaboratorSearch ? "Potential collaborators" : "Potential mentors");
 
+  if (candidates.length && validationStatus !== "ready") {
+    return (
+      <section className="results-pane inline-results-pane" aria-label={resultHeading}>
+        {validationStatus === "failed" ? <>
+          <p role="alert">Couldn’t check the publications for this shortlist.</p>
+          <button type="button" className="ghost-btn" onClick={onRetryValidation}>Retry shortlist</button>
+        </> : <p role="status">Checking shortlist publications…</p>}
+      </section>
+    );
+  }
   return (
     <section className="results-pane inline-results-pane" aria-live="polite">
       {candidates.length === 0 && (phase === "searching" || phase === "explaining") ? (
@@ -62,14 +72,13 @@ export default function ResultsWorkspace({
             )}
           </div>
           <div className="results-list">
-            {orderedCandidates.map((candidate, index) => (
+            {candidates.map((candidate, index) => (
               <CandidateCard
                 key={candidate.author_id}
                 candidate={candidate}
                 ranked={rerankedMap[candidate.author_id]}
                 pending={phase === "explaining" && !rerankedMap[candidate.author_id]}
                 index={index}
-                copy={copy}
                 intent={isCollaboratorSearch ? "collaborator" : "mentor"}
                 currentQuery={currentQuery}
                 teamNames={isCollaboratorSearch ? teamNames : []}

@@ -7,7 +7,7 @@ This repo contains:
 - `frontend/`: Next.js UI
 - `backend/`: FastAPI service
 
-The companion repo [`bridge2aikg`](https://github.com/jiaweixu98/bridge2aikg) owns the graph application. In the integrated deployment, `bridge2aikg` is mounted at `/` and `cm4ai-bot` is mounted under `/matrix`.
+The companion repo [`bridge2aikg`](https://github.com/bridge2ai/bridge2aikg) owns the graph application. In the integrated deployment, `bridge2aikg` is mounted at `/` and `cm4ai-bot` is mounted under `/matrix`.
 
 ## What lives here
 
@@ -26,7 +26,7 @@ The companion repo [`bridge2aikg`](https://github.com/jiaweixu98/bridge2aikg) ow
 - `python3-venv`
 - Node.js 20+
 - npm
-- PostgreSQL shared with `bridge2aikg`. This service only writes the `matrix_chat_sessions` table; all other tables belong to bridge and are created by bridge itself.
+- PostgreSQL shared with `bridge2aikg`. Chat maintains its own `matrix_chat_sessions` table and appends usage events to the Graph-managed `bridge_usage_events` table.
 - The shared runtime data bundle for `cm4ai-bot`.
 
 This repository does **not** include the large backend runtime files. By default, the backend reads them from `data/`.
@@ -42,31 +42,35 @@ Required runtime files:
 
 ## Quick start
 
+Run these commands from your own checkout. Set `DATABASE_URL` in `backend/.env` to the same development database as the local Graph service, and make the runtime data bundle available under `data/` or via `LOCAL_DATA_DIR`.
+
 ### Backend
 
 ```bash
-cd /data/jiawei_data/cm4ai-bot/backend
+cd backend
 python3 -m venv .venv
 source .venv/bin/activate
 pip install --upgrade pip setuptools wheel
 pip install -r requirements.txt
 cp .env.example .env
-PORT=8000 python main.py
+uvicorn main:app --host 127.0.0.1 --port 8100
 ```
 
 ### Frontend
 
 ```bash
-cd /data/jiawei_data/cm4ai-bot/frontend
+cd frontend
 npm install
 cp .env.local.example .env.local
-npm run dev -- -H 127.0.0.1 -p 3000
+npm run dev -- -H 127.0.0.1 -p 3100
 ```
 
 Local URLs:
 
-- Frontend: `http://127.0.0.1:3000`
-- Backend: `http://127.0.0.1:8000`
+- Frontend: `http://127.0.0.1:3100`
+- Backend: `http://127.0.0.1:8100`
+
+The root service launchers use ports 3000 (Next) and 8000 (FastAPI). Keep those ports available for the running services on a shared host and use the development commands above for a separate checkout. To run the service pair on a different backend port, set `MATRIX_BACKEND_PORT` in the environment of both launchers. If `MATRIX_BACKEND_URL` is set for Next it takes precedence. Next compiles API rewrites into its production build. On startup, the app checks the compiled Graph and Chat destinations against the current settings. If either has changed, build with the new settings in a separate release checkout before starting it. For the service defaults, run `MATRIX_BACKEND_PORT=8000 npm run build` in `frontend/`. Set `GRAPH_BACKEND_URL`, `BRIDGE_REPORT_API_URL` and the backend Graph API settings to your Graph instance when using a different port.
 
 ## Environment
 
@@ -80,8 +84,8 @@ Most important settings:
 - `LOCAL_DATA_DIR` — where the static runtime files live.
 - `CACHE_DIR` — where the backend stores local caches.
 - `BRIDGE_REPORT_API_URL` — bridge feedback/report endpoint.
-- `BRIDGE_CATALOG_API_URL` — bridge catalog API base, usually `http://127.0.0.1:5173/api/catalog`.
-- `BRIDGE_COLLABORATORS_API_URL` — bridge collaborator API base, usually `http://127.0.0.1:5173/api/collaborators`.
+- `BRIDGE_CATALOG_API_URL` — bridge catalog API base, usually `http://127.0.0.1:4173/api/catalog`.
+- `BRIDGE_COLLABORATORS_API_URL` — bridge collaborator API base, usually `http://127.0.0.1:4173/api/collaborators`.
 - `BRIDGE_INTERNAL_API_TOKEN` — shared secret with bridge. Used for two things:
   1. Validates inbound requests from bridge (`x-bridge-api-token`) on `/api/author-preview`.
   2. HMAC secret that verifies MATRIX session tokens (`mx_user_token`) issued by `bridge2aikg`'s `/api/matrix/session-auth`.
@@ -94,8 +98,8 @@ Copy `frontend/.env.local.example` to `frontend/.env.local`.
 
 Most important settings:
 
-- `MATRIX_BACKEND_URL=http://127.0.0.1:8000` (server-side proxy; browser requests stay on the frontend origin)
-- `BRIDGE_REPORT_API_URL=http://127.0.0.1:5173/api/report-error`
+- `MATRIX_BACKEND_URL=http://127.0.0.1:8100` (server-side proxy; browser requests stay on the frontend origin)
+- `BRIDGE_REPORT_API_URL=http://127.0.0.1:4173/api/report-error`
 
 ## Bridge handoff behavior
 
@@ -146,63 +150,63 @@ Together with `/api/author-preview`, this means newly added authors flow through
 
 If you are testing bridge-to-matrix handoff, saved sessions, author onboarding, or the new author catalog fallback, run all three services:
 
-1. `cm4ai-bot` backend on `8000`
-2. `cm4ai-bot` frontend on `3000`
-3. `bridge2aikg` on `5173`
+1. `cm4ai-bot` backend on `8100`
+2. `cm4ai-bot` frontend on `3100`
+3. `bridge2aikg` on `4173`
 
-Recommended startup order:
+From the Chat repository root in separate terminals:
 
 ### 1. CM4AI backend
 
 ```bash
-cd /data/jiawei_data/cm4ai-bot/backend
+cd backend
 source .venv/bin/activate
-PORT=8000 python main.py
+uvicorn main:app --host 127.0.0.1 --port 8100
 ```
 
 ### 2. CM4AI frontend
 
 ```bash
-cd /data/jiawei_data/cm4ai-bot/frontend
-npm run dev -- -H 127.0.0.1 -p 3000
+cd frontend
+npm run dev -- -H 127.0.0.1 -p 3100
 ```
 
 ### 3. bridge2aikg
 
 ```bash
-cd /data/jiawei_data/bridge2aikg
+cd ../bridge2aikg
 npm install
 cp .env.example .env
-npm run dev -- --host 127.0.0.1 --port 5173
+npm run dev -- --host 127.0.0.1 --port 4173
 ```
 
 Expected URLs:
 
-- Bridge graph: `http://127.0.0.1:5173`
-- Matrix frontend: `http://127.0.0.1:3000`
-- Matrix backend: `http://127.0.0.1:8000`
+- Bridge graph: `http://127.0.0.1:4173`
+- Matrix frontend: `http://127.0.0.1:3100`
+- Matrix backend: `http://127.0.0.1:8100`
 
 ## Testing locally
 
 ### Basic matrix test
 
 1. Start backend and frontend.
-2. Open `http://127.0.0.1:3000`.
+2. Open `http://127.0.0.1:3100`.
 3. Confirm the app loads and the backend responds.
 4. Pick a known static author id and run a search flow.
 
 ### Full bridge-to-matrix test
 
 1. Start all three services.
-2. Open `http://127.0.0.1:5173`.
-3. Click into an author and open "Find Teaming Opportunities".
+2. Open `http://127.0.0.1:4173`.
+3. Click into an author and open "Ask TalentKG".
 4. Confirm the matrix modal opens and the backend returns author data.
 
 ### Saved sessions
 
 1. From bridge, open an author into MATRIX (so `mx_user_token` is forwarded).
 2. Send a few chat messages; watch the saved-sessions sidebar populate on the left.
-3. Click "New session" — confirm a fresh chat appears and the old one is still reachable.
+3. Click "New chat" — confirm a fresh chat appears and the old one is still reachable.
 4. Reload the tab and confirm the most recent session is auto-restored.
 
 ### Stop control
@@ -241,7 +245,7 @@ You still need a production-like environment for:
 - Static matrix runtime data lives under `data/` unless `LOCAL_DATA_DIR` overrides it.
 - Runtime caches live under `tmp/matrix_cache/` unless `CACHE_DIR` overrides it.
 - Large runtime data and caches are intentionally not committed to git.
-- Postgres is only used for the `matrix_chat_sessions` table on this side.
+- Chat stores conversations in `matrix_chat_sessions` and appends activity to the shared `bridge_usage_events` ledger.
 
 This repo has two author data paths:
 

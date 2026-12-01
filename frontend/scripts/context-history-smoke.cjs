@@ -3,7 +3,7 @@
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
 
-const BASE = process.env.MATRIX_BASE || "http://127.0.0.1:3100";
+const BASE = process.env.CHAT_SMOKE_BASE || process.env.MATRIX_BASE || "http://127.0.0.1:3100";
 const SHOTS = process.env.MATRIX_SHOTS || "";
 const shot = (page, name) => (SHOTS ? page.screenshot({ path: `${SHOTS}/matrix-${name}.png`, fullPage: false }) : Promise.resolve());
 
@@ -38,7 +38,7 @@ function fullSession(id) {
 }
 
 (async () => {
-  const browser = await chromium.launch({ headless: true, args: ["--disable-dev-shm-usage"] });
+  const browser = await chromium.launch({ headless: true, channel: process.env.CHAT_SMOKE_CHANNEL || 'chrome', args: ["--disable-dev-shm-usage"] });
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
     const capture = { listUrls: [], chats: [], puts: [] };
@@ -78,7 +78,7 @@ function fullSession(id) {
           ],
         };
       } else if (url.pathname === "/api/author/42/publications") {
-        payload={author_id:'43',total:3,papers:[{work_id:'W1',title:'Clinical data standards',year:2025},{work_id:'W2',title:'Portable phenotyping',year:2024},{work_id:'W3',title:'Health data quality',year:2023}]};
+        payload={author_id:'42',total:3,papers:[{work_id:'W1',title:'Clinical data standards',year:2025},{work_id:'W2',title:'Portable phenotyping',year:2024},{work_id:'W3',title:'Health data quality',year:2023}]};
       } else if(url.pathname === '/api/context-publications/resolve') {
         payload={selected_publications:(data.references || []).map(p=>({...p,title:p.work_id==='W1'?'Clinical data standards':p.work_id==='W2'?'Portable phenotyping':'Health data quality'}))};
       } else if (url.pathname === "/api/chat-lite") {
@@ -110,7 +110,8 @@ function fullSession(id) {
     await panel.getByRole('button',{name:'Avery Researcher',exact:true}).waitFor();
     await panel.getByText('Example University',{exact:true}).waitFor();
     await panel.getByText('Clinical informatics · Data standards',{exact:true}).waitFor();
-    await panel.getByText('No publications selected.',{exact:true}).waitFor();
+    const allPapers = panel.getByRole('radio',{name:'All matching publications'});
+    assert.equal(await allPapers.isChecked(),true,'legacy profile scope includes eligible papers');
     await panel.locator('.you-paper-choice').first().waitFor();
     assert.equal(await panel.locator('.you-paper-choice').count(),3);
     await panel.locator('.you-paper-choice input').first().check();
@@ -126,7 +127,7 @@ function fullSession(id) {
     assert.equal(sent.recent_years, 0);
     assert.equal(sent.paper_scope, "chosen");
     assert.deepEqual(sent.paper_titles, []);
-    assert.deepEqual(sent.selected_publications, [{author_id:'43',work_id:'W1'}]);
+    assert.deepEqual(sent.selected_publications, [{author_id:'42',work_id:'W1'}]);
     await page.waitForTimeout(1_000);
     assert(capture.puts.length > 0, "a changed conversation should save");
 
@@ -145,7 +146,7 @@ function fullSession(id) {
     assert.equal(await rail.count(),0,'Escape closes the mobile history rail');
 
     assert.deepEqual(errors, []);
-    console.log("PASS: owner-wide history, unchanged-open guard, topics-only migration, explicit paper request, changed-chat save, right context and mobile history.");
+    console.log("PASS: owner-wide history, unchanged-open guard, legacy publication scope migration, explicit paper request, changed-chat save, right context and mobile history.");
   } finally {
     await browser.close();
   }

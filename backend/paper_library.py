@@ -13,8 +13,9 @@ import sqlite3
 import logging
 import threading
 import time
+import unicodedata
 import urllib.parse
-from tkg_publications import decisions_path
+from tkg_publications import decisions_path, normalized_words
 from collections import OrderedDict
 
 logger = logging.getLogger(__name__)
@@ -46,6 +47,7 @@ _QUERY_CACHE_SIZE = 64
 
 
 def title_key(value) -> str:
+    """ASCII candidate index used in existing snapshot files."""
     return " ".join(re.findall(r"[a-z0-9]+", str(value or "").casefold()))
 
 
@@ -344,15 +346,30 @@ class PaperLibrary:
         """The one paper with exactly this title (and year, when known). None when the
         title is short or shared by several papers, so a generic title never attaches
         the wrong paper."""
-        key = title_key(title)
-        if len(key.split()) < _MIN_TITLE_WORDS:
+        raw = str(title or "")
+        # Legacy snapshots key the spelling as stored. An accent can produce two
+        # different index keys for the same Unicode title. Check both before
+        # deciding whether a matching paper is unique.
+        keys = {title_key(raw), title_key(unicodedata.normalize("NFC", raw)),
+                title_key(unicodedata.normalize("NFD", raw))}
+        keys.discard("")
+        if not any(len(key.split()) >= _MIN_TITLE_WORDS for key in keys):
             return None
-        rows = [dict(r) for r in self._db().execute(
-            "SELECT rowid, * FROM papers WHERE title_key = ? LIMIT 20", (key,)).fetchall()]
+        wanted = normalized_words(raw)
         year = int(year) if str(year or "").strip().isdigit() else None
-        if year is not None:
-            rows = [r for r in rows if r.get("year") is None or abs(int(r["year"]) - year) <= 1]
-        return rows[0] if len(rows) == 1 else None
+        marks = ",".join("?" for _ in keys)
+        candidates = self._db().execute(
+            f"SELECT rowid, * FROM papers WHERE title_key IN ({marks})", tuple(keys))
+        match = None
+        for row in candidates:
+            if normalized_words(row["title"]) != wanted:
+                continue
+            if year is not None and row["year"] is not None and abs(int(row["year"]) - year) > 1:
+                continue
+            if match is not None:
+                return None
+            match = dict(row)
+        return match
 
     # ---------- query-to-paper matching ----------
 

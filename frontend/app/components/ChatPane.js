@@ -1,8 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { CHAT_WINDOW } from "../lib/matrixUi";
+import { MAX_CONTEXT_PEOPLE } from "../lib/contextChoices.mjs";
 import { searchPeopleByName } from "../lib/api";
 import { StarterIcon, IconClose, IconPaperclip, IconSend, IconStop, IconTeam } from "./icons";
 import MessageBubble from "./MessageBubble";
+import ChatReadingList from "./ChatReadingList";
+
+function personNoun(count) {
+  return count === 1 ? "person" : "people";
+}
 
 export default function ChatPane({
   starters,
@@ -25,19 +31,23 @@ export default function ChatPane({
   onStop,
   onRetry,
   onReport,
-  citations,
   attachedPapers = [],
+  readingAttachments = false,
+  attachmentNotice = "",
+  onCancelAttachmentReads,
+  onDismissAttachmentNotice,
   onAttachFiles,
   onRemoveAttachment,
   savedPeople = [],
   contextPeople = [],
   contextPersonIds = [],
-  onToggleContextPerson,
+  onRemoveContextPerson,
   intent = "collaborator",
   onAddContextPerson,
   onSavePerson,
   onUseStarter,
   resultsWorkspace = null,
+  graphSearchAction = null,
   notice = "",
   onDismissNotice,
 }) {
@@ -93,6 +103,9 @@ export default function ChatPane({
   };
 
   const handleKeyDown = (event) => {
+    // Enter confirms a candidate while Chinese/Japanese/Korean input is composing.
+    // keyCode 229 covers browsers that end composition before the final keydown.
+    if (event.nativeEvent?.isComposing || event.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
       event.preventDefault();
       onSend();
@@ -105,7 +118,10 @@ export default function ChatPane({
   };
 
   const contextPersonSet = new Set(contextPersonIds.map(Number));
+  const peopleLimitReached = contextPersonSet.size >= MAX_CONTEXT_PEOPLE;
   const selectedPeople = contextPeople.filter((person) => contextPersonSet.has(Number(person.authorId)));
+  const visibleSavedPeople = savedPeople.slice(0, 5);
+  const additionalSavedCount = savedPeople.length - visibleSavedPeople.length;
   useEffect(() => {
     const query = personSearch.trim();
     if (!peoplePickerOpen || query.length < 2) {
@@ -184,7 +200,7 @@ export default function ChatPane({
     if (!Number.isInteger(authorId)) return;
     const included = contextPersonSet.has(authorId);
     if (included) {
-      onToggleContextPerson?.(authorId);
+      onRemoveContextPerson?.(authorId);
     } else {
       onAddContextPerson?.({ ...person, authorId });
     }
@@ -199,11 +215,14 @@ export default function ChatPane({
     <div className="context-picker-wrap">
       {peoplePickerOpen && (
         <div ref={peoplePickerRef} className="people-picker" style={peoplePickerStyle} role="dialog" aria-label="Add people to this chat">
+          {peopleLimitReached && (
+            <p className="people-picker-status">{MAX_CONTEXT_PEOPLE} people selected. Remove someone to add another researcher.</p>
+          )}
           {savedPeople.length > 0 && (
             <>
               <div className="people-picker-section-label">Saved people</div>
               <div className="people-picker-list people-picker-saved-list">
-                {savedPeople.slice(0, 5).map((person) => {
+                {visibleSavedPeople.map((person) => {
                   const authorId = personId(person);
                   const included = contextPersonSet.has(authorId);
                   return (
@@ -216,6 +235,7 @@ export default function ChatPane({
                         type="button"
                         className="people-picker-action"
                         onClick={() => selectPickerPerson(person)}
+                        disabled={!included && peopleLimitReached}
                         aria-pressed={included}
                       >
                         {included ? "Added" : "Add"}
@@ -224,8 +244,8 @@ export default function ChatPane({
                   );
                 })}
               </div>
-              {savedPeople.length > 5 && (
-                <p className="people-picker-more">{savedPeople.length - 5} more saved people. Search by name to find one.</p>
+              {additionalSavedCount > 0 && (
+                <p className="people-picker-more">{additionalSavedCount} more saved {personNoun(additionalSavedCount)}. Search by name to find one.</p>
               )}
             </>
           )}
@@ -267,6 +287,7 @@ export default function ChatPane({
                         type="button"
                         className="people-picker-action"
                         onClick={() => selectPickerPerson(person)}
+                        disabled={!included && peopleLimitReached}
                         aria-pressed={included}
                       >
                         {included ? "Added" : "Add"}
@@ -291,13 +312,49 @@ export default function ChatPane({
     </div>
   );
 
+  const attachmentControls = (
+    <>
+      {readingAttachments && (
+        <div className="attachment-status">
+          <span role="status">Reading attachments… You can send when they’re ready.</span>
+          <button type="button" onClick={onCancelAttachmentReads}>Cancel reading</button>
+        </div>
+      )}
+      {attachmentNotice && (
+        <div className="chat-notice" role="status">
+          <span>{attachmentNotice}</span>
+          <button type="button" onClick={onDismissAttachmentNotice} aria-label="Dismiss attachment notice"><IconClose /></button>
+        </div>
+      )}
+      {attachedPapers.length > 0 && (
+        <div className="attach-chips" aria-label="Attached research context">
+          {attachedPapers.map((paper) => (
+            <span key={paper.id} className="attach-chip" title={paper.filename || paper.title}>
+              <span className="attach-chip-title">{paper.title}</span>
+              <button type="button" className="attach-chip-remove" onClick={() => onRemoveAttachment?.(paper.id)} aria-label={`Remove ${paper.title}`}>
+                <IconClose />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+    </>
+  );
+
+  const composerNotice = notice && (
+    <div className="chat-notice" role="status">
+      <span>{notice}</span>
+      <button type="button" onClick={onDismissNotice} aria-label="Dismiss notice"><IconClose /></button>
+    </div>
+  );
+
   const composer = (landing = false) => (
     <div className={`chat-input-wrapper ${landing ? "landing-composer" : ""}`}>
       {selectedPeople.length > 0 && (
         <div className="selected-context-chips" aria-label="People added to this chat">
           {selectedPeople.map((person) => (
             <button key={person.authorId} type="button" className="selected-context-chip"
-              onClick={() => onToggleContextPerson?.(person.authorId)} aria-label={`Remove ${person.name} from this chat`}>
+              onClick={() => onRemoveContextPerson?.(person.authorId)} aria-label={`Remove ${person.name} from this chat`}>
               {person.name}<IconClose />
             </button>
           ))}
@@ -331,13 +388,14 @@ export default function ChatPane({
           onClick={() => peoplePickerOpen ? closePeoplePicker() : setPeoplePickerOpen(true)}
         >
           <IconTeam />
-          <span>{selectedPeople.length ? `${selectedPeople.length} people` : "Add people"}</span>
+          <span>{selectedPeople.length ? `${selectedPeople.length} ${personNoun(selectedPeople.length)}` : "Add people"}</span>
         </button>
         <input
           ref={fileInputRef}
           type="file"
           className="sr-only"
           multiple
+          disabled={Boolean(queuedFollowUp)}
           accept=".pdf,.docx,.txt,.md,.markdown,.tex"
           aria-label="Attach research context files"
           onChange={(event) => {
@@ -347,6 +405,7 @@ export default function ChatPane({
         />
         <button
           className="chat-plus-btn chat-attach-btn"
+          disabled={Boolean(queuedFollowUp)}
           onClick={() => fileInputRef.current?.click()}
           type="button"
           aria-label="Attach research context files"
@@ -362,7 +421,7 @@ export default function ChatPane({
         <button
           className="chat-send-btn"
           onClick={() => onSend()}
-          disabled={phase === "generating" || !inputValue.trim()}
+          disabled={readingAttachments || phase === "generating" || !inputValue.trim()}
           aria-label={queueable ? "Queue follow-up" : "Send message"}
           type="button"
         >
@@ -374,6 +433,7 @@ export default function ChatPane({
 
   return (
     <div className="panel panel-left chat-pane">
+      <ChatReadingList messages={messages} />
       <div className="sr-only" aria-live="polite">
         {phaseLabel}
       </div>
@@ -394,6 +454,7 @@ export default function ChatPane({
         {empty && (
           <div className="chat-empty-state">
             <h1>What should we work on?</h1>
+            {composerNotice}
             {composer(true)}
             {draftPrompts.length > 0 && (
               <div className="handoff-prompt-row" aria-label="Questions about the selected researcher">
@@ -412,18 +473,7 @@ export default function ChatPane({
                 </div>
               </div>
             )}
-            {attachedPapers.length > 0 && (
-              <div className="attach-chips" aria-label="Attached research context">
-                {attachedPapers.map((paper) => (
-                  <span key={paper.id} className="attach-chip" title={paper.filename || paper.title}>
-                    <span className="attach-chip-title">{paper.title}</span>
-                    <button type="button" className="attach-chip-remove" onClick={() => onRemoveAttachment?.(paper.id)} aria-label={`Remove ${paper.title}`}>
-                      <IconClose />
-                    </button>
-                  </span>
-                ))}
-              </div>
-            )}
+            {attachmentControls}
             <p className="starter-heading">Suggested for this chat</p>
             {starters[0]?.basis?.startsWith("Based on ") && <p className="starter-context-basis">{starters[0].basis}</p>}
             <div className="starter-grid">
@@ -446,7 +496,7 @@ export default function ChatPane({
                   </span>
                   <span className="starter-copy">
                     <span className="starter-label">{starter.label}</span>
-                    <span className="starter-prompt">{starter.prompt}</span>
+                    <span className="starter-prompt">{starter.description || starter.prompt}</span>
                   </span>
                 </button>
               ))}
@@ -459,8 +509,7 @@ export default function ChatPane({
             {(msg.content || !msg.hasResults) && (
               <MessageBubble
                 message={msg}
-                citations={citations}
-                onRetry={onRetry}
+                onRetry={readingAttachments ? undefined : onRetry}
                 onReport={onReport}
               />
             )}
@@ -468,6 +517,7 @@ export default function ChatPane({
           </div>
         ))}
         {!resultsAnchorId && resultsWorkspace}
+        {graphSearchAction}
         {isLoading && (
           <div className="message message-assistant">
             <div className="message-avatar message-avatar-assistant" aria-hidden="true">KG</div>
@@ -492,7 +542,7 @@ export default function ChatPane({
           <div className="prompt-rail">
             <div className="prompt-carousel" aria-label="Suggested prompts">
               {suggestedPrompts.map((prompt) => (
-                <button key={prompt} type="button" className="prompt-chip" disabled={phase === "generating"} onClick={() => onSend(prompt)}>
+                <button key={prompt} type="button" className="prompt-chip" disabled={readingAttachments || phase === "generating"} onClick={() => onSend(prompt)}>
                   {prompt}
                 </button>
               ))}
@@ -500,12 +550,7 @@ export default function ChatPane({
           </div>
         )}
         <div className="chat-composer-content">
-          {notice && (
-            <div className="chat-notice" role="status">
-              <span>{notice}</span>
-              <button type="button" onClick={onDismissNotice} aria-label="Dismiss notice"><IconClose /></button>
-            </div>
-          )}
+          {composerNotice}
           {queuedFollowUp && <div className="queue-chip">Queued: {queuedFollowUp}</div>}
           {searchPlan && (
             <section className="search-plan" aria-label="Proposed search plan">
@@ -514,7 +559,7 @@ export default function ChatPane({
                 <strong>{searchPlan.query}</strong>
                 <span>
                   {searchPlan.intent === "mentor" ? "Mentor search" : "Collaborator search"}
-                  {searchPlan.contextCount > 0 ? ` · ${searchPlan.contextCount} ${searchPlan.contextCount === 1 ? "person" : "people"} selected` : ""}
+                  {searchPlan.contextCount > 0 ? ` · ${searchPlan.contextCount} ${personNoun(searchPlan.contextCount)} selected` : ""}
                 </span>
               </div>
               <div className="search-plan-actions">
@@ -529,24 +574,13 @@ export default function ChatPane({
                     Clear people
                   </button>
                 )}
-                <button type="button" className="search-plan-confirm" onClick={onConfirmSearchPlan}>
+                <button type="button" className="search-plan-confirm" disabled={readingAttachments} onClick={onConfirmSearchPlan}>
                   Search
                 </button>
               </div>
             </section>
           )}
-          {attachedPapers.length > 0 && (
-            <div className="attach-chips" aria-label="Attached research context">
-              {attachedPapers.map((paper) => (
-                <span key={paper.id} className="attach-chip" title={paper.filename || paper.title}>
-                  <span className="attach-chip-title">{paper.title}</span>
-                  <button type="button" className="attach-chip-remove" onClick={() => onRemoveAttachment?.(paper.id)} aria-label={`Remove ${paper.title}`}>
-                    <IconClose />
-                  </button>
-                </span>
-              ))}
-            </div>
-          )}
+          {attachmentControls}
           {composer()}
         </div>
       </div>}

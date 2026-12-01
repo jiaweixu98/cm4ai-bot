@@ -19,7 +19,6 @@ from collections import deque
 from contextlib import asynccontextmanager
 from typing import Any, List, Literal, Tuple
 from urllib import error as urllib_error
-from urllib import parse as urllib_parse
 from urllib import request as urllib_request
 
 import numpy as np
@@ -30,6 +29,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from context_selection import revalidate_session, resolve_references
+from catalog_context import ContextLibrary, is_author_id, is_catalog_author
 from sse_starlette.sse import EventSourceResponse
 
 load_dotenv()
@@ -45,6 +45,7 @@ from data_loader import (
     load_publication_counts,
 )
 import attachments
+from bridge_metadata import BridgeMetadataClient, BridgeMetadataUnavailable
 from paper_library import title_key, PublicationDecisionsUnavailable
 from research_tools import library_paper, ResearchTools
 from retriever import Retriever
@@ -86,9 +87,7 @@ BRIDGE_INTERNAL_API_TOKEN = os.environ.get("BRIDGE_INTERNAL_API_TOKEN", "").stri
 MAX_ACTIVE_LLM_REQUESTS = max(1, int(os.environ.get("MAX_ACTIVE_LLM_REQUESTS", "3")))
 LLM_SLOT_WAIT_SECONDS = max(0.1, float(os.environ.get("LLM_SLOT_WAIT_SECONDS", "1.5")))
 _llm_request_slots = asyncio.Semaphore(MAX_ACTIVE_LLM_REQUESTS)
-_catalog_author_cache: dict[str, tuple[float, dict | None]] = {}
-_bridge_collaborator_cache: dict[str, tuple[float, list[str]]] = {}
-_CATALOG_CACHE_TTL_SECONDS = 60.0
+_bridge_metadata = BridgeMetadataClient(BRIDGE_CATALOG_API_URL, BRIDGE_COLLABORATORS_API_URL)
 _author_name_index: list[tuple[str, str, str, str, bool]] | None = None
 
 
@@ -195,6 +194,11 @@ app = FastAPI(title="CM4AI Bot API", lifespan=lifespan)
 @app.exception_handler(PublicationDecisionsUnavailable)
 async def unavailable_publication_decisions(_request: Request, _error: PublicationDecisionsUnavailable):
     return JSONResponse(status_code=503, content={"detail": "Publication corrections are temporarily unavailable"})
+
+@app.exception_handler(BridgeMetadataUnavailable)
+async def unavailable_graph_metadata(_request: Request, _error: BridgeMetadataUnavailable):
+    return JSONResponse(status_code=503, content={"detail": "Graph metadata is temporarily unavailable. Please retry."})
+
 
 # In production, restrict to your Vercel domain; "*" kept for dev convenience
 _ALLOWED_ORIGINS = [
@@ -603,38 +607,6 @@ def _draft_research_plan(
     return _fallback_research_plan(question, intent, context_person_ids, fallback_query)
 
 
-def _catalog_cache_get(author_id: str) -> dict | None | object:
-    cached = _catalog_author_cache.get(str(author_id))
-    if not cached:
-        return ...
-    ts, payload = cached
-    if (time.time() - ts) > _CATALOG_CACHE_TTL_SECONDS:
-        _catalog_author_cache.pop(str(author_id), None)
-        return ...
-    return payload
-
-
-def _catalog_cache_put(author_id: str, payload: dict | None) -> dict | None:
-    _catalog_author_cache[str(author_id)] = (time.time(), payload)
-    return payload
-
-
-def _bridge_collaborator_cache_get(author_id: str) -> list[str] | object:
-    cached = _bridge_collaborator_cache.get(str(author_id))
-    if not cached:
-        return ...
-    ts, payload = cached
-    if (time.time() - ts) > _CATALOG_CACHE_TTL_SECONDS:
-        _bridge_collaborator_cache.pop(str(author_id), None)
-        return ...
-    return payload
-
-
-def _bridge_collaborator_cache_put(author_id: str, payload: list[str]) -> list[str]:
-    _bridge_collaborator_cache[str(author_id)] = (time.time(), payload)
-    return payload
-
-
 def _require_matrix_session_identity(request: Request) -> dict[str, str]:
     token = request.headers.get("x-matrix-user-token", "").strip()
     identity = validate_matrix_user_token(token)
@@ -805,52 +777,17 @@ def _log_matrix_search(request: Request, req, payload: dict | None, started: flo
 
 
 def _get_bridge_direct_collaborators(author_id: str) -> list[str]:
-    cached = _bridge_collaborator_cache_get(author_id)
-    if cached is not ...:
-        return cached
-    base = BRIDGE_COLLABORATORS_API_URL.rstrip("/")
-    url = f"{base}/{urllib_parse.quote(str(author_id), safe='')}"
-    headers = {"Accept": "application/json"}
-    req = urllib_request.Request(url, headers=headers, method="GET")
-    try:
-        with urllib_request.urlopen(req, timeout=6) as resp:
-            payload = json.loads(resp.read().decode("utf-8"))
-            collaborator_ids = [
-                str(collaborator_id)
-                for collaborator_id in (payload.get("collaborators") or [])
-                if str(collaborator_id).strip()
-            ]
-            return _bridge_collaborator_cache_put(author_id, collaborator_ids)
-    except urllib_error.HTTPError as exc:
-        if exc.code == 404:
-            return _bridge_collaborator_cache_put(author_id, [])
-        logger.warning("Bridge collaborator lookup failed for %s: %s", author_id, exc)
-        return _bridge_collaborator_cache_put(author_id, [])
-    except Exception as exc:
-        logger.warning("Bridge collaborator lookup error for %s: %s", author_id, exc)
-        return _bridge_collaborator_cache_put(author_id, [])
+    return _bridge_metadata.direct_collaborators(author_id)
 
 
 def _get_catalog_author(author_id: str) -> dict | None:
-    cached = _catalog_cache_get(author_id)
-    if cached is not ...:
-        return cached
-    base = BRIDGE_CATALOG_API_URL.rstrip("/")
-    url = f"{base}/authors/{urllib_parse.quote(str(author_id), safe='')}"
-    headers = {"Accept": "application/json"}
-    req = urllib_request.Request(url, headers=headers, method="GET")
-    try:
-        with urllib_request.urlopen(req, timeout=6) as resp:
-            payload = json.loads(resp.read().decode("utf-8"))
-            return _catalog_cache_put(author_id, payload)
-    except urllib_error.HTTPError as exc:
-        if exc.code == 404:
-            return _catalog_cache_put(author_id, None)
-        logger.warning("Catalog lookup failed for %s: %s", author_id, exc)
-        return _catalog_cache_put(author_id, None)
-    except Exception as exc:
-        logger.warning("Catalog lookup error for %s: %s", author_id, exc)
-        return _catalog_cache_put(author_id, None)
+    return _bridge_metadata.author(author_id)
+
+
+def _context_library():
+    # Live curated records are read once per context operation; snapshot authors
+    # keep the existing publication eligibility and correction policies.
+    return ContextLibrary(load_paper_library(), lambda aid: _bridge_metadata.author(aid, fresh=True))
 
 
 def _build_catalog_user_background(author: dict) -> str:
@@ -883,6 +820,10 @@ def _build_catalog_author_details(author: dict) -> dict:
     return {
         "name": str(author.get("fullName") or "Unknown"),
         "affiliation": str(author.get("primaryAffiliation") or "Unknown"),
+        "affiliations": author.get("affiliations") or [],
+        "orcid": author.get("orcid") or "",
+        "topics": author.get("topics") or [],
+        "is_bridge2ai_member": bool(author.get("isBridge2AiPi")),
         "papers": normalized_papers,
     }
 
@@ -909,7 +850,16 @@ def _get_user_name(user_id: str) -> str:
     return user.get("title", "Researcher")
 
 
-def _get_author_details(author_id: str) -> dict:
+def _get_author_details(author_id: str, *, context_library=None) -> dict:
+    from catalog_context import is_catalog_author
+    if is_catalog_author(author_id):
+        context_library = context_library or _context_library()
+        catalog = context_library.catalog(author_id)
+        if catalog:
+            from research_tools import library_paper
+            return {**_build_catalog_author_details(catalog),
+                    "papers": [library_paper(p) for p in context_library.author_works(author_id)]}
+        return {"name": "Unknown", "papers": [], "topics": []}
     from tkg_publications import primary_affiliation
     library = load_paper_library()
     if library is not None: author_id = library.canonical_author(author_id)
@@ -1683,7 +1633,7 @@ def _get_author_summary(aid: str) -> dict:
     name = _get_user_name(aid)
     if not features and catalog:
         affiliation = str(catalog.get("primaryAffiliation") or "Unknown")
-        if library is not None:
+        if library is not None and aid.isdigit():
             affiliation = primary_affiliation(library.affiliations(aid, catalog.get("source_affiliations", [])))
     elif library is not None:
         rows = library.affiliations(aid, features.get("affiliations") or []) if aid.isdigit() else []
@@ -2069,7 +2019,7 @@ def _conversation_background(req):
     choices = req.context_choices
     refs = [p.model_dump() for p in (choices.selected_publications if choices else [])]
     filters = [f.model_dump() for f in (choices.publication_filters if choices else [])]
-    library = load_paper_library()
+    library = _context_library()
     selected = resolve_references(library,refs,[],req.aid,filters)
     if not refs and (not choices or choices.publication_scope == 'eligible') and library and _is_linked_author_id(req.aid):
         affiliation = next((f['affiliation'] for f in filters if library.canonical_author(f['author_id']) == library.canonical_author(req.aid)),'all')
@@ -2118,10 +2068,11 @@ async def chat(req: ChatRequest, request: Request):
             return [_serialize_search_candidate(aid, score, nodes) for aid, score in rows]
 
         agent_model = os.environ.get("MATRIX_AGENT_MODEL", MODEL_NAME_CHAT)
-        services = ResearchTools(_find_people_by_name, _get_author_details, agent_search,
+        context_library = _context_library()
+        services = ResearchTools(_find_people_by_name, lambda aid: _get_author_details(aid, context_library=context_library), agent_search,
                                  path=_get_shortest_path, similar=similar_work_people,
                                  openalex=openalex_enabled(),
-                                 library=load_paper_library())
+                                 library=context_library)
         services.search_limit = search_limit
         agent_model = [agent_model, _CHAT_FALLBACK_MODEL]
 
@@ -2326,7 +2277,7 @@ def get_session(session_id: str, request: Request):
     session = get_chat_session(session_id, identity["orcid"])
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
-    return {"session": revalidate_session(session,load_paper_library())}
+    return {"session": revalidate_session(session,_context_library())}
 
 
 @app.delete("/api/chat-sessions/{session_id}")
@@ -2345,21 +2296,23 @@ def remove_session(session_id: str, request: Request):
 def create_session(req: ChatSessionUpsertRequest, request: Request):
     identity = _require_matrix_session_identity(request)
     focal_author_name = (req.focal_author_name or "").strip() or _get_user_name(req.aid)
+    library = _context_library()
     session = create_chat_session(
         owner_orcid=identity["orcid"],
         owner_name=identity["name"],
         focal_author_id=req.aid,
         focal_author_name=focal_author_name,
         messages=[message.model_dump() for message in req.messages],
-        state=revalidate_session({"aid":req.aid,"state":req.state},load_paper_library())["state"],
+        state=revalidate_session({"aid":req.aid,"state":req.state},library)["state"],
     )
-    return {"session": revalidate_session(session,load_paper_library())}
+    return {"session": revalidate_session(session,library)}
 
 
 @app.put("/api/chat-sessions/{session_id}")
 def save_session(session_id: str, req: ChatSessionUpsertRequest, request: Request):
     identity = _require_matrix_session_identity(request)
     focal_author_name = (req.focal_author_name or "").strip() or _get_user_name(req.aid)
+    library = _context_library()
     try:
         session = save_chat_session(
             session_id=session_id,
@@ -2369,13 +2322,13 @@ def save_session(session_id: str, req: ChatSessionUpsertRequest, request: Reques
             focal_author_id=req.aid,
             focal_author_name=focal_author_name,
             messages=[message.model_dump() for message in req.messages],
-            state=revalidate_session({"aid":req.aid,"state":req.state},load_paper_library())["state"],
+            state=revalidate_session({"aid":req.aid,"state":req.state},library)["state"],
         )
     except SessionConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None
     except PermissionError:
         raise HTTPException(status_code=403, detail="Forbidden")
-    return {"session": revalidate_session(session,load_paper_library())}
+    return {"session": revalidate_session(session,library)}
 
 
 MATCHED_PAPER_PEOPLE = 25
@@ -2422,12 +2375,17 @@ class SearchRequest(BaseModel):
     research_plan: ResearchPlan | None = None
 
 
-@app.post("/api/search")
-async def search(req: SearchRequest, request: Request):
-    started = time.perf_counter()
+# A worker process may run one model-backed people search at a time. A short,
+# bounded queue absorbs ordinary overlaps without filling the shared executor.
+_search_worker = asyncio.BoundedSemaphore(1)
+_search_waiters = asyncio.BoundedSemaphore(4)
+_SEARCH_QUEUE_TIMEOUT = 1.5
+
+
+def _search_people(req: SearchRequest, outside_only: bool):
     nodes = load_author_nodes()
     query = _plan_retrieval_query(req.research_plan.fields, req.query) if req.research_plan else req.query
-    if req.bridge2ai_only:
+    if req.bridge2ai_only and not outside_only:
         query_embedding = _model_encode(query)
         _, nearest = _preview_similar_authors(query_embedding, req.top_k, True)
         excluded = {str(author_id) for author_id in req.team_member_ids}
@@ -2445,51 +2403,64 @@ async def search(req: SearchRequest, request: Request):
             for item in nearest
             if str(item["author_id"]) not in excluded
         ]
-        payload = {"candidates": _attach_matched_papers(results, query), "total": len(results)}
-        _log_matrix_search(request, req, payload, started, "ok")
-        return payload
+        return {"candidates": _attach_matched_papers(results, query), "total": len(results)}
 
     linked = _is_linked_author_id(req.aid)
     candidates = _retrieve_candidates(
         query,
         req.aid,
         req.top_k,
-        network_weighting=not req.outside_network and linked,
+        network_weighting=not outside_only and not req.outside_network and linked,
         exclude_collaborators=linked,
         exclude_author_ids=req.team_member_ids,
         team_member_ids=req.team_member_ids,
     )
     results = [_serialize_search_candidate(author_id, score, nodes) for author_id, score in candidates]
-    payload = {"candidates": _attach_matched_papers(results, query), "total": len(results)}
+    return {"candidates": _attach_matched_papers(results, query), "total": len(results)}
+
+
+def _search_finished(work):
+    _search_worker.release()
+    # The client can leave while native inference is running. Consume any
+    # late error even if its request is no longer waiting for the result.
+    if not work.cancelled():
+        work.exception()
+
+
+async def _run_people_search(req: SearchRequest, request: Request, outside_only: bool):
+    started = time.perf_counter()
+    busy = "Researcher search is busy. Please retry shortly."
+    if _search_waiters.locked():
+        raise HTTPException(429, busy, headers={"Retry-After": "2"})
+    async with _search_waiters:
+        try:
+            await asyncio.wait_for(_search_worker.acquire(), timeout=_SEARCH_QUEUE_TIMEOUT)
+        except TimeoutError:
+            raise HTTPException(429, busy, headers={"Retry-After": "2"}) from None
+
+    try:
+        if await request.is_disconnected():
+            raise HTTPException(499, "Search cancelled before retrieval started.")
+        work = asyncio.get_running_loop().run_in_executor(None, _search_people, req, outside_only)
+    except BaseException:  # Cancellation, disconnect or executor shutdown before submission.
+        _search_worker.release()
+        raise
+    work.add_done_callback(_search_finished)
+    # Cancelling the wait cannot stop PyTorch. Only the completed job frees the slot.
+    payload = await asyncio.shield(work)
     _log_matrix_search(request, req, payload, started, "ok")
     return payload
+
+
+@app.post("/api/search")
+async def search(req: SearchRequest, request: Request):
+    return await _run_people_search(req, request, outside_only=False)
 
 
 @app.post("/api/search-outside-network")
 async def search_outside_network(req: SearchRequest, request: Request):
-    """Collaborator search for team-building rather than for the atlas.
-
-    Same retrieval and the same exclusion of existing collaborators as
-    /api/search when the caller is linked, but graph proximity does not weight
-    the ranking.
-    """
-    started = time.perf_counter()
-    nodes = load_author_nodes()
-    linked = _is_linked_author_id(req.aid)
-    query = _plan_retrieval_query(req.research_plan.fields, req.query) if req.research_plan else req.query
-    candidates = _retrieve_candidates(
-        query,
-        req.aid,
-        req.top_k,
-        network_weighting=False,
-        exclude_collaborators=linked,
-        exclude_author_ids=req.team_member_ids,
-        team_member_ids=req.team_member_ids,
-    )
-    results = [_serialize_search_candidate(author_id, score, nodes) for author_id, score in candidates]
-    payload = {"candidates": _attach_matched_papers(results, query), "total": len(results)}
-    _log_matrix_search(request, req, payload, started, "ok")
-    return payload
+    """Exclude existing collaborators without weighting the ranking by graph proximity."""
+    return await _run_people_search(req, request, outside_only=True)
 
 
 class RerankRequest(BaseModel):
@@ -2597,7 +2568,8 @@ def _panel_name(nodes: dict, author_id: str) -> tuple[str, str]:
 _SIMILAR_PUBLIC = ("author_id", "name", "affiliation", "their_title", "their_year", "your_title", "your_year")
 
 
-def similar_work_people(author_id: str) -> list[dict]:
+def similar_work_people(author_id: str, *, work_ids: list[str] | None = None,
+                        affiliation: str = 'all') -> list[dict]:
     """People with similar papers who have not written with this person.
 
     Each row is one paper of theirs next to one paper of the focal person.
@@ -2618,15 +2590,9 @@ def similar_work_people(author_id: str) -> list[dict]:
     exclude = {int(author_id)}
     if author_id in graph:
         exclude.update(int(neighbor) for neighbor in graph.neighbors(author_id) if str(neighbor).isdigit())
-    try:
-        exclude.update(library.shared_years(int(author_id)))
-    except Exception:
-        logger.warning("Shared-paper exclusion failed for author %s", author_id)
-    try:
-        rows = index.similar_work(int(author_id), library, exclude, 8)
-    except Exception:
-        logger.warning("Similar-work lookup failed for author %s", author_id)
-        return []
+    exclude.update(library.shared_years(int(author_id)))
+    rows = index.similar_work(int(author_id), library, exclude, 8,
+                              work_ids=work_ids, affiliation=affiliation)
     people = []
     for row in rows:
         other = str(row["author_id"])
@@ -2653,7 +2619,13 @@ async def author_similar_work(aid: str):
     author_id = str(aid or "").strip()
     if not author_id.isdigit() or len(author_id) > 20:
         raise HTTPException(status_code=400, detail="Invalid author ID")
-    people = await asyncio.to_thread(similar_work_people, author_id)
+    try:
+        people = await asyncio.to_thread(similar_work_people, author_id)
+    except PublicationDecisionsUnavailable:
+        raise
+    except Exception:
+        logger.warning("Similar-work lookup failed for author %s", author_id)
+        raise HTTPException(503, "Similar-work lookup is temporarily unavailable") from None
     return {
         "author_id": author_id,
         "people": [{key: person.get(key) for key in _SIMILAR_PUBLIC} for person in people],
@@ -2670,7 +2642,7 @@ class ResolvePublicationsRequest(BaseModel):
 @app.post('/api/context-publications/resolve')
 async def resolve_context_publications(req: ResolvePublicationsRequest):
     from context_selection import resolve_references
-    library = load_paper_library()
+    library = _context_library()
     selected = await asyncio.to_thread(resolve_references,library,[r.model_dump() for r in req.references],req.legacy_titles,req.author_id,[f.model_dump() for f in req.publication_filters])
     return {'selected_publications': selected, 'snapshot_version': library.snapshot_version if library else '',
             'revision': library.correction_revision() if library else 0}
@@ -2678,10 +2650,10 @@ async def resolve_context_publications(req: ResolvePublicationsRequest):
 
 @app.get('/api/author/{aid}/publications')
 async def author_publications(aid: str, q: str = '', offset: int = 0, limit: int = 20, affiliation: str = 'all'):
-    library = load_paper_library()
-    if library is None: raise HTTPException(status_code=503,detail='Publication catalog is unavailable')
+    library = _context_library()
+    if library.snapshot is None and not is_catalog_author(aid): raise HTTPException(status_code=503,detail='Publication catalog is unavailable')
     aid = library.canonical_author(aid)
-    if not aid.isdigit() or offset < 0 or not 1 <= limit <= 100 or len(q)>200:
+    if not is_author_id(aid) or offset < 0 or not 1 <= limit <= 100 or len(q)>200:
         raise HTTPException(status_code=400,detail='Invalid publication request')
     try:
         return await asyncio.to_thread(library.publication_page,aid,q,offset,limit,affiliation)

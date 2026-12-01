@@ -1,5 +1,5 @@
 import unittest
-from research_agent import AnswerBlock, AnswerPart, _part_problem
+from research_agent import AnswerBlock, AnswerPart, ResearchAnswer, _part_problem, render_answer
 from research_tools import ResearchTools
 
 
@@ -20,3 +20,39 @@ class NamedPublicationTests(unittest.TestCase):
             part=AnswerPart(text=text,evidence_ids=['a'])
             block=AnswerBlock(kind='general',person_ids=[],parts=[part])
             self.assertIsNone(_part_problem(block,part,self.tools))
+
+    def render(self, parts):
+        answer = ResearchAnswer(
+            blocks=[AnswerBlock(kind='general', person_ids=[], parts=parts)],
+            shortlist=[], shortlist_kind='researchers', shortlist_title='',
+            result_update='keep', task_goal='', task_requirements=[], suggested_followups=[],
+        )
+        return render_answer(answer, self.tools)
+
+    def test_distinct_greek_letters_require_their_own_citations(self):
+        alpha = 'The effect of α on clinical response'
+        beta = 'The effect of β on clinical response'
+        self.tools.evidence = {'a': {'title': alpha}, 'b': {'title': beta}}
+        wrong = AnswerPart(text=f'Read “{alpha}”.', evidence_ids=['b'])
+        block = AnswerBlock(kind='general', person_ids=[], parts=[wrong])
+        self.assertEqual(_part_problem(block, wrong, self.tools), 'named publication is not cited')
+        # Missing IDs can be recovered from the exact quoted title in either order.
+        rendered = self.render([
+            AnswerPart(text=f'Read “{beta}”.', evidence_ids=[]),
+            AnswerPart(text=f'Then read “{alpha}”.', evidence_ids=[]),
+        ])
+        self.assertEqual([row['title'] for row in rendered['citations']], [beta, alpha])
+
+    def test_title_recovery_requires_complete_words_and_nonempty_titles(self):
+        self.tools.evidence = {
+            'a': {'title': 'A clinical study of cell'},
+            'b': {'title': '- - - - -'},
+        }
+        part = AnswerPart(text='A clinical study of cellular response could be a project.', evidence_ids=[])
+        self.assertEqual(self.render([part])['citations'], [])
+
+    def test_canonically_equivalent_accented_titles_share_a_reference(self):
+        title = 'Clinical research at the café'
+        self.tools.evidence = {'a': {'title': title}, 'b': {'title': title.replace('é', 'e\u0301')}}
+        rendered = self.render([AnswerPart(text=f'Read “{title}”.', evidence_ids=['a', 'b'])])
+        self.assertEqual(len(rendered['citations']), 1)

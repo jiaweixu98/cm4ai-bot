@@ -6,7 +6,6 @@ import { IconCopy, IconFlag, IconRetry } from "./icons";
 
 export default function MessageBubble({
   message,
-  citations,
   onCopy,
   onRetry,
   onReport,
@@ -31,7 +30,7 @@ export default function MessageBubble({
       </div>
       <div className="message-stack">
         <div className={`message-bubble message-bubble-${message.role}`}>
-          <FormattedText content={full} citations={message.citations || citations} />
+          <FormattedText content={full} citations={message.role === "assistant" ? message.citations : undefined} />
           {message.citations?.length > 0 && (
             <ol className="msg-sources">
               {message.citations.map((source, index) => (
@@ -55,7 +54,7 @@ export default function MessageBubble({
               {copied ? "Copied" : "Copy"}
             </button>
             {message.role === "user" && (
-              <button type="button" className="msg-action" onClick={() => onRetry(message.content)} aria-label="Retry">
+              <button type="button" className="msg-action" disabled={!onRetry} onClick={() => onRetry(message.content)} aria-label="Retry">
                 <IconRetry />
                 Retry
               </button>

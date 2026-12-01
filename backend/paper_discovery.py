@@ -167,7 +167,12 @@ def explore_people(library, author_id='', topics=(), specialty='', institution='
         raise ValueError('Invalid topic match mode')
     revision = library.correction_revision()
     generation = library.explore_cache_revision()
-    cache_key = (generation,str(author_id),tuple(topics),specialty,institution,geography,from_year,to_year,coauthors_only,locations,affiliation_lookup,
+    # Provider identity matters only when the result uses that provider. Chat
+    # creates request-local lookup callbacks; retaining unused callbacks defeats
+    # reuse and keeps whole conversation service objects alive in this cache.
+    location_key = locations if geography.strip() else None
+    affiliation_key = affiliation_lookup if institution or geography else None
+    cache_key = (generation,str(author_id),tuple(topics),specialty,institution,geography,from_year,to_year,coauthors_only,location_key,affiliation_key,
                  None if work_ids is None else tuple(sorted(set(work_ids))),publication_affiliation,topic_match)
     def page(result):
         if library.explore_cache_revision() != generation:

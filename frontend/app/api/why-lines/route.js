@@ -1,6 +1,7 @@
+import { chatBackendUrl } from "../../../server/upstreams.mjs";
 import { fallbackNote, validateNotes } from '../../lib/matchNotes.mjs';
 
-const BACKEND = (process.env.MATRIX_BACKEND_URL || 'http://127.0.0.1:8100').replace(/\/$/, '');
+const BACKEND = chatBackendUrl();
 
 function paperTitles(value, limit = 10) {
   return (Array.isArray(value) ? value : [])

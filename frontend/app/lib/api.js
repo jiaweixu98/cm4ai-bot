@@ -18,8 +18,46 @@ export async function fetchAuthorDetails(aid, signal) {
   // Same-origin so Next can proxy to the backend. A cross-origin API base is not
   // reachable from every browser that can open this app.
   const res = await fetch(matrixApiPath(`/api/author/${encodeURIComponent(aid)}/details`), { signal });
-  if (!res.ok) throw new Error("Author details unavailable");
+  if (!res.ok) {
+    const error = new Error("Author details unavailable");
+    error.status = res.status;
+    throw error;
+  }
   return res.json();
+}
+
+// A confirmed missing author or paper may be removed. A failed read must be
+// retried before the saved shortlist can be changed.
+export async function validateShortlistCandidate(person, signal) {
+  const authorId = String(person.author_id);
+  let details;
+  try {
+    details = await fetchAuthorDetails(authorId, signal);
+  } catch (error) {
+    if (error.status === 404) return null;
+    throw error;
+  }
+  const original = person.papers || [];
+  const references = [];
+  const legacyTitles = [];
+  for (const paper of original) {
+    const work = paper.work_id || paper.OpenAlexWork;
+    if (work) references.push({ author_id: authorId, work_id: work });
+    else legacyTitles.push(paper.title || paper.Title);
+  }
+  const response = await fetch(matrixApiPath("/api/context-publications/resolve"), {
+    method: "POST", signal, headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ author_id: authorId, references, legacy_titles: legacyTitles }),
+  });
+  if (!response.ok) throw new Error("Publication validation failed");
+  const { selected_publications: live } = await response.json();
+  if (!Array.isArray(live)) throw new Error("Invalid publication response");
+  const papers = original.flatMap(paper => {
+    const work = paper.work_id || paper.OpenAlexWork;
+    const match = live.find(row => work ? row.work_id === work : row.title === (paper.title || paper.Title));
+    return match ? [{ ...paper, work_id: match.work_id, title: match.title, year: match.year }] : [];
+  });
+  return papers.length ? { ...person, name: details.name, affiliation: details.affiliation || "", papers } : null;
 }
 
 export async function searchPeopleByName(name, signal) {
@@ -30,36 +68,6 @@ export async function searchPeopleByName(name, signal) {
   if (!res.ok) throw new Error("People search is unavailable");
   const payload = await res.json();
   return Array.isArray(payload?.people) ? payload.people : [];
-}
-
-export async function generateQuery({ aid, userInput, currentQuery, pastQueries, priorInputs }) {
-  const res = await fetch(matrixApiPath("/api/generate-query"), {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      aid,
-      user_input: userInput,
-      current_query: currentQuery || null,
-      past_queries: pastQueries || [],
-      prior_inputs: priorInputs || [],
-    }),
-  });
-  if (!res.ok) throw new Error("Query generation failed");
-  return res.json();
-}
-
-export async function checkConfirmation({ userText, currentQuery, priorInputs }) {
-  const res = await fetch(matrixApiPath("/api/check-confirmation"), {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      user_text: userText,
-      current_query: currentQuery,
-      prior_inputs: priorInputs || [],
-    }),
-  });
-  if (!res.ok) throw new Error("Confirmation check failed");
-  return res.json();
 }
 
 export async function searchCandidates({
@@ -88,6 +96,7 @@ export async function searchCandidates({
       research_plan: researchPlan && typeof researchPlan === "object" ? researchPlan : null,
     }),
   });
+  if (res.status === 429) throw new Error("Researcher search is busy. Please retry shortly.");
   if (!res.ok) throw new Error("Search failed");
   return res.json();
 }
@@ -118,70 +127,6 @@ export async function explainCandidates({
   });
   if (!res.ok) throw new Error("Match notes failed");
   return res.json();
-}
-
-export function rerankCandidates({ aid, query, candidates }, onBatch, onComplete, onError, signal) {
-  const url = matrixApiPath("/api/rerank");
-  fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    signal,
-    body: JSON.stringify({ aid, query, candidates }),
-  }).then((res) => {
-    if (!res.ok || !res.body) {
-      if (onError) onError({ error: `Rerank failed (${res.status})` });
-      return;
-    }
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-
-    function processLines(lines, eventState) {
-      for (const line of lines) {
-        if (line.startsWith("event:")) {
-          eventState.eventType = line.slice(6).trim();
-        } else if (line.startsWith("data:")) {
-          eventState.dataStr = line.slice(5).trim();
-        } else if (line.trim() === "" && eventState.dataStr) {
-          try {
-            const data = JSON.parse(eventState.dataStr);
-            if (eventState.eventType === "batch" && onBatch) onBatch(data);
-            else if (eventState.eventType === "complete" && onComplete) onComplete(data);
-            else if (eventState.eventType === "error" && onError) onError(data);
-          } catch (e) {
-            // skip malformed
-          }
-          eventState.eventType = "";
-          eventState.dataStr = "";
-        }
-      }
-    }
-
-    const eventState = { eventType: "", dataStr: "" };
-
-    function read() {
-      reader.read().then(({ done, value }) => {
-        if (done) {
-          // Flush remaining buffer when stream ends
-          if (buffer.trim()) {
-            const lines = buffer.split("\n");
-            lines.push("");  // add empty line to trigger event dispatch
-            processLines(lines, eventState);
-          }
-          return;
-        }
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split("\n");
-        buffer = lines.pop() || "";
-        processLines(lines, eventState);
-        read();
-      });
-    }
-    read();
-  }).catch((err) => {
-    if (err?.name === "AbortError") return;
-    if (onError) onError({ error: err.message });
-  });
 }
 
 export async function chatMessage({
@@ -346,12 +291,6 @@ export async function saveChatSession({ sessionId, aid, focalAuthorName, message
     error.status = res.status;
     throw error;
   }
-  return res.json();
-}
-
-export async function fetchGraphPath(aid, collaboratorId) {
-  const res = await fetch(matrixApiPath(`/api/graph-path/${aid}/${collaboratorId}`));
-  if (!res.ok) throw new Error("Graph path fetch failed");
   return res.json();
 }
 

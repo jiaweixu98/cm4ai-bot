@@ -18,6 +18,18 @@ GENERIC = set('''university college institute institution school center centre h
     national state of the and for at in'''.split())
 
 
+def normalized_words(value: str) -> str:
+    """Comparable words for live evidence, including Greek letters and accented names."""
+    text = unicodedata.normalize("NFC", str(value or "").casefold())
+    return " ".join(re.findall(r"[^\W_]+", text))
+
+
+def configured_snapshot() -> str:
+    """Resolve the data directory used by both the service and offline catalog checks."""
+    default_directory = Path(__file__).resolve().parents[1] / "data"
+    return resolve_snapshot(os.environ.get("LOCAL_DATA_DIR") or str(default_directory))
+
+
 def resolve_snapshot(directory: str) -> str:
     """An explicit, relocatable release pointer wins over legacy files in its parent."""
     base = Path(directory).resolve()

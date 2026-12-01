@@ -12,6 +12,16 @@ const evidencePath = process.env.CHAT_SMOKE_EVIDENCE || '/tmp/chat-starters-live
   const starters = contextStarters();
   const expectedTools = {'Find a mentor': 'search_people', 'Build a team': 'assemble_team',
     'Find a niche': 'analyze_niche', Explore: 'explore_coauthors', Collaborate: 'search_people', Promote: 'find_paper_audience'};
+  // Neutral starters deliberately do not invent a new user's field. Supply
+  // concrete test goals as an editable user would before asserting discovery.
+  const scenarioDetails = {
+    'Find a mentor': 'I want to learn multimodal learning for biomedical data. I have wet-lab biology experience and basic Python skills.',
+    'Build a team': 'The project is deploying a sepsis early-warning model across hospitals. We need clinical, machine learning and implementation expertise.',
+    'Find a niche': 'My interests are federated learning and electronic health records.',
+    Explore: '',
+    Collaborate: 'My project combines clinical phenotyping and responsible AI.',
+    Promote: 'The proposed paper is about pathway enrichment and gene-expression networks for interpreting disease-associated molecular phenotypes. Suggest up to four researchers.',
+  };
   const browser = await chromium.launch({headless: true, args: ['--disable-dev-shm-usage']});
   const evidence = {base, started_at: new Date().toISOString(), source: 'Live catalog and model; URL linked identity for Explore, no OAuth validation', cases: [], page_errors: []};
   try {
@@ -22,10 +32,11 @@ const evidencePath = process.env.CHAT_SMOKE_EVIDENCE || '/tmp/chat-starters-live
       await page.goto(`${base}?fresh=1&aid=${aid}`, {waitUntil: 'domcontentloaded'});
       await page.getByLabel('Describe the research help you need').waitFor();
       const card = page.locator('.starter-card').filter({has: page.getByText(starter.label, {exact: true})});
-      if (starter.label === 'Explore') await page.getByRole('button', {name: /Explore Who are my top 10 recorded coauthors/}).waitFor();
       await card.click();
       const prompt = await page.getByLabel('Describe the research help you need').inputValue();
       assert.equal(prompt, (starter.label === 'Explore' ? contextStarters({linked:true})[3] : starter).prompt);
+      const completedPrompt = [prompt, scenarioDetails[starter.label]].filter(Boolean).join('\n');
+      await page.getByLabel('Describe the research help you need').fill(completedPrompt);
       const responsePromise = page.waitForResponse(r => r.url().endsWith('/api/chat-lite') && r.request().method() === 'POST', {timeout: 180000});
       await page.getByRole('button', {name: 'Send message', exact: true}).click();
       const response = await responsePromise;
@@ -34,7 +45,7 @@ const evidencePath = process.env.CHAT_SMOKE_EVIDENCE || '/tmp/chat-starters-live
       const result = raw.includes('event: result') ? JSON.parse(raw.match(/event: result\r?\ndata: (.+)/)?.[1] || 'null') : JSON.parse(raw);
       assert.equal(response.status(), 200);
       assert.ok(result?.reply, starter.label);
-      evidence.cases.push({label: starter.label, prompt, ...result});
+      evidence.cases.push({label: starter.label, opening_prompt: prompt, prompt: completedPrompt, ...result});
       fs.writeFileSync(evidencePath, JSON.stringify(evidence, null, 2));
       assert.ok(result.tool_calls?.includes(expectedTools[starter.label]), `${starter.label}: task-specific routing`);
       if (starter.label !== 'Find a niche') assert.ok(result.shortlist?.length, `${starter.label}: grounded recommendations`);

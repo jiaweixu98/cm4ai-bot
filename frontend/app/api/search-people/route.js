@@ -1,7 +1,5 @@
-const BACKEND = (
-  process.env.MATRIX_BACKEND_URL ||
-  "http://127.0.0.1:8100"
-).replace(/\/$/, "");
+import { chatBackendUrl } from "../../../server/upstreams.mjs";
+const BACKEND = chatBackendUrl();
 
 function asCandidate(row) {
   const authorId = String(row?.author_id ?? row?.authorId ?? "").trim();
@@ -18,11 +16,11 @@ function asCandidate(row) {
   };
 }
 
-async function enrichPapers(candidate) {
+async function enrichPapers(candidate, signal) {
   if (candidate.papers.length > 0) return candidate;
   try {
     const response = await fetch(`${BACKEND}/api/author/${encodeURIComponent(candidate.author_id)}/details`, {
-      cache: "no-store",
+      cache: "no-store", signal,
     });
     if (!response.ok) return candidate;
     const details = await response.json();
@@ -31,17 +29,6 @@ async function enrichPapers(candidate) {
   } catch {
     return candidate;
   }
-}
-
-async function proxyJson(path, body, headers = {}) {
-  const response = await fetch(`${BACKEND}${path}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", ...headers },
-    body: JSON.stringify(body),
-    cache: "no-store",
-  });
-  const payload = await response.json().catch(() => ({}));
-  return { ok: response.ok, status: response.status, payload };
 }
 
 export async function POST(request) {
@@ -63,44 +50,32 @@ export async function POST(request) {
       return Response.json({ error: "query is required" }, { status: 400 });
     }
 
-    let rows = [];
-    if (bridge2aiOnly) {
-      const { ok, status, payload } = await proxyJson(
-        "/api/search",
-        {
-          aid,
-          query,
-          top_k: topK,
-          bridge2ai_only: true,
-          outside_network: false,
-          team_member_ids: teamMemberIds,
-          research_plan: researchPlan,
-        },
-        authHeaders,
-      );
-      if (!ok) {
-        return Response.json({ error: "Mentor search is unavailable" }, { status: status || 502 });
+    const path = bridge2aiOnly ? "/api/search" : "/api/search-outside-network";
+    const upstream = await fetch(BACKEND + path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...authHeaders },
+      signal: request.signal,
+      cache: "no-store",
+      body: JSON.stringify({ aid, query, top_k: topK, team_member_ids: teamMemberIds, research_plan: researchPlan,
+        ...(bridge2aiOnly ? { bridge2ai_only: true, outside_network: false } : {}) }),
+    });
+    if (!upstream.ok) {
+      if (upstream.status === 429) {
+        const retry = upstream.headers.get("Retry-After");
+        return Response.json({ error: "Researcher search is busy. Please retry shortly." },
+          { status: 429, headers: retry ? { "Retry-After": retry } : {} });
       }
-      rows = payload.candidates || [];
-    } else {
-      const { ok, status, payload } = await proxyJson("/api/search-outside-network", {
-        aid,
-        query,
-        top_k: topK,
-        team_member_ids: teamMemberIds,
-        research_plan: researchPlan,
-      }, authHeaders);
-      if (!ok) {
-        return Response.json({ error: "Collaborator search is unavailable" }, { status: status || 502 });
-      }
-      rows = payload.candidates || [];
+      return Response.json({ error: bridge2aiOnly ? "Mentor search is unavailable" : "Collaborator search is unavailable" },
+        { status: upstream.status });
     }
-
+    const payload = await upstream.json().catch(() => ({}));
+    const rows = payload.candidates || [];
     const candidates = (
-      await Promise.all((Array.isArray(rows) ? rows : []).map(asCandidate).filter(Boolean).map(enrichPapers))
+      await Promise.all((Array.isArray(rows) ? rows : []).map(asCandidate).filter(Boolean).map(row => enrichPapers(row, request.signal)))
     ).slice(0, topK);
     return Response.json({ candidates: candidates.map((candidate) => ({ ...candidate, search_basis: 'research_need' })), total: candidates.length });
   } catch (error) {
+    if (request.signal.aborted) return Response.json({ error: "Search cancelled" }, { status: 499 });
     console.error("search-people failed:", error);
     return Response.json({ error: "Search failed" }, { status: 500 });
   }

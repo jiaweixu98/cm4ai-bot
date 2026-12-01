@@ -46,7 +46,7 @@ export default function FocalAuthorBar({
       )}
 
       <div className="focal-actions">
-        <button type="button" className="ghost-btn" aria-expanded={contextOpen} onClick={onManageContext}>Manage context</button>
+        <button type="button" className="ghost-btn" aria-expanded={contextOpen} disabled={!onManageContext} onClick={onManageContext}>Manage context</button>
         {statusLabel && (
           <span className={`save-status ${sessionStatus.error ? "is-error" : ""}`} title={sessionStatus.error || undefined}>
             {statusLabel}
