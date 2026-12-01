@@ -13,6 +13,7 @@ import sqlite3
 import logging
 import threading
 import time
+import unicodedata
 import urllib.parse
 from tkg_publications import decisions_path, normalized_words
 from collections import OrderedDict
@@ -345,14 +346,20 @@ class PaperLibrary:
         """The one paper with exactly this title (and year, when known). None when the
         title is short or shared by several papers, so a generic title never attaches
         the wrong paper."""
-        key = title_key(title)
-        if len(key.split()) < _MIN_TITLE_WORDS:
+        raw = str(title or "")
+        # Legacy snapshots key the spelling as stored. An accent can produce two
+        # different index keys for the same Unicode title. Check both before
+        # deciding whether a matching paper is unique.
+        keys = {title_key(raw), title_key(unicodedata.normalize("NFC", raw)),
+                title_key(unicodedata.normalize("NFD", raw))}
+        keys.discard("")
+        if not any(len(key.split()) >= _MIN_TITLE_WORDS for key in keys):
             return None
-        # The on-disk index strips non-ASCII characters. Use it to find candidates,
-        # then verify the actual title before attaching the work to an answer.
-        wanted = normalized_words(title)
+        wanted = normalized_words(raw)
         year = int(year) if str(year or "").strip().isdigit() else None
-        candidates = self._db().execute("SELECT rowid, * FROM papers WHERE title_key = ?", (key,))
+        marks = ",".join("?" for _ in keys)
+        candidates = self._db().execute(
+            f"SELECT rowid, * FROM papers WHERE title_key IN ({marks})", tuple(keys))
         match = None
         for row in candidates:
             if normalized_words(row["title"]) != wanted:
