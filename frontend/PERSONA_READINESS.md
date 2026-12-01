@@ -17,11 +17,8 @@ Case 2's junior-PI/team-formation flow exists. The program-officer lens is **not
 
 To implement that lens, first supply a versioned source linking canonical researcher IDs to awards, agency, program, award dates/status and source URLs. Agree whether alignment means active funding, historical funding, eligibility or topical relevance. Then add deterministic filters and sourced award evidence alongside publications. Coverage views need an explicit program/cohort denominator, time window, deduplication rules and provenance. Citation reach, adoption and impact must have separate definitions. Acceptance requires reviewers to verify person-award identity, funding status and a sample of program coverage counts.
 
-## Verification and remaining gates
+## Verification
 
-- Focused compilation and mocked endpoint checks; no backend import/model loading.
-- `scripts/persona-smoke.cjs` mocks every application API, using one Chromium process against local Next on 3100. Covers include/exclude, representative titles, fresh mode switches both ways, previous mentor restoration, four viewport widths (1440/1024/768/390), visible composer, horizontal overflow and browser errors.
-- Browser dependencies were extracted only to `/tmp/matrix-browser-libs-wpMAg0`; no system package installation. Run with `NODE_PATH=/home/shaked/src/bridge2aikg/node_modules LD_LIBRARY_PATH=/tmp/matrix-browser-libs-wpMAg0/extracted/usr/lib/aarch64-linux-gnu node scripts/persona-smoke.cjs` from frontend. Temporary paths may expire.
-- Screenshots: `/tmp/matrix-persona-desktop.png`, `/tmp/matrix-persona-mobile.png`. Synthetic people, mocked responses.
-- Still required: real provider explanations, authenticated persistence/Graph iframe integration, author-preview internal-token configuration, real shortlist review, keyboard/screen-reader review beyond focus styling, and program-officer data integration. Mock tests do not establish these gates.
-- No commit, push or production deployment in this work.
+The September prototype’s [browser check](https://github.com/jiaweixu98/cm4ai-bot/blob/8efffb8868abcdf2c8027191fbd4fa3fee801181/frontend/scripts/persona-smoke.cjs) used fixture API responses to exercise the mentor/team switcher, representative titles, session restoration and four viewport widths.
+
+For the current interface, run `npm test` in `frontend`. With a local production build running on port 3100, `npm run test:browser` exercises all six conversation starters with guest, Google and ORCID fixture profiles, plus context choices, attachments and history. The live-model and external sign-in checks require their own configured services.
