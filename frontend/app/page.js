@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import {
   fetchAuthor,
-  fetchAuthorDetails,
+  validateShortlistCandidate,
   chatMessage,
   createChatSession,
   getChatSession,
@@ -70,6 +70,12 @@ function sessionFingerprint(messages, state) {
 
 function hasUserMessage(messages) {
   return (Array.isArray(messages) ? messages : []).some((message) => message?.role === "user" && String(message?.content || "").trim());
+}
+
+function shortlistReferences(people) {
+  return people.map(person => [String(person.author_id), (person.papers || []).map(
+    paper => paper.work_id || paper.OpenAlexWork || paper.title || paper.Title
+  )]);
 }
 
 export default function Home() {
@@ -629,35 +635,31 @@ export default function Home() {
       .filter(Boolean);
   }, [contextPersonIds, graphContextPeople, savedPeople]);
 
-  const candidateReferenceKey = JSON.stringify(candidates.map(p => [String(p.author_id), (p.papers || []).map(w => w.work_id || w.OpenAlexWork || w.title)]));
+  const [shortlistCheck, setShortlistCheck] = useState(null);
+  const [shortlistAttempt, setShortlistAttempt] = useState(0);
+  const validationKey = JSON.stringify([currentSessionId, correctionRefresh, shortlistAttempt, shortlistReferences(candidates)]);
+  const shortlistStatus = shortlistCheck?.key === validationKey ? shortlistCheck.status : "checking";
   useEffect(() => {
     if (!candidates.length) return;
     const controller = new AbortController();
-    const original = candidates;
-    Promise.all(original.map(async person => {
-      const details = await fetchAuthorDetails(person.author_id, controller.signal);
-      const references = (person.papers || []).filter(p => p.work_id || p.OpenAlexWork)
-        .map(p => ({author_id:String(person.author_id),work_id:p.work_id || p.OpenAlexWork}));
-      const response = await fetch(matrixApiPath('/api/context-publications/resolve'), {method:'POST',
-        headers:{'Content-Type':'application/json'},signal:controller.signal,
-        body:JSON.stringify({author_id:String(person.author_id),references,
-          legacy_titles:(person.papers || []).filter(p => !p.work_id && !p.OpenAlexWork).map(p => p.title || p.Title)})});
-      if(!response.ok) throw new Error('Publication validation failed');
-      const live=(await response.json()).selected_publications || [];
-      const papers=(person.papers || []).flatMap(p => {
-        const match=live.find(w => w.work_id===(p.work_id || p.OpenAlexWork) || (!p.work_id && !p.OpenAlexWork && w.title===(p.title || p.Title)));
-        return match ? [{...p,work_id:match.work_id,title:match.title,year:match.year}] : [];
-      });
-      return papers.length ? {...person,name:details.name,affiliation:details.affiliation || '',papers} : null;
-    })).then(rows => {
-      if(controller.signal.aborted) return;
-      setCandidates(current => JSON.stringify(current.map(p => [String(p.author_id),(p.papers || []).map(w => w.work_id || w.OpenAlexWork || w.title)]))===candidateReferenceKey ? rows.filter(Boolean) : current);
-      const changed=original.filter((person,i) => !rows[i] || rows[i].papers.length!==(person.papers || []).length);
-      if(changed.length) setRerankedMap(current => Object.fromEntries(Object.entries(current).map(([id,value]) =>
-        [id,changed.some(p => String(p.author_id)===id) ? {...value,explanation:'',justification:''} : value])));
-    }).catch(() => {if(!controller.signal.aborted) setCandidates([]);});
+    Promise.all(candidates.map(person => validateShortlistCandidate(person, controller.signal))).then(rows => {
+      if (controller.signal.aborted) return;
+      const valid = rows.filter(Boolean);
+      setCandidates(valid);
+      const changed = new Set(candidates.filter((person, i) =>
+        !rows[i] || rows[i].papers.length !== (person.papers || []).length
+      ).map(person => String(person.author_id)));
+      if (changed.size) {
+        setRerankedMap(current => Object.fromEntries(Object.entries(current).map(([id, value]) =>
+          [id, changed.has(id) ? { ...value, explanation: "", justification: "" } : value]
+        )));
+      }
+      setShortlistCheck({ key: validationKey, status: "ready" });
+    }).catch(() => {
+      if (!controller.signal.aborted) setShortlistCheck({ key: validationKey, status: "failed" });
+    });
     return () => controller.abort();
-  }, [candidateReferenceKey,currentSessionId,correctionRefresh]);
+  }, [validationKey]);
 
   const addMessage = useCallback((role, content, extra = {}) => {
     setMessages((prev) => [
@@ -987,6 +989,7 @@ export default function Home() {
   }, [matrixUserToken, persistSessionNow, upsertSessionSummary]);
 
   const shortlistForChat = useCallback((activeIntent = intent) => {
+    if (shortlistStatus !== "ready") return [];
     return candidates.slice(0, AGENT_RESULT_LIMIT).map((candidate) => {
       const ranked = rerankedMap[candidate.author_id] || {};
       return {
@@ -996,11 +999,11 @@ export default function Home() {
         justification: ranked.justification || "",
         hops: ranked.hops,
         mutual_coauthors: ranked.mutual_coauthors || [],
-        papers: ranked.papers || candidate.papers || [],
+        papers: candidate.papers || [],
         intent: activeIntent,
       };
     });
-  }, [candidates, intent, rerankedMap]);
+  }, [candidates, intent, rerankedMap, shortlistStatus]);
 
   const runRerank = useCallback(
     async (cands, activeIntent = intent, queryOverride = "") => {
@@ -1345,10 +1348,6 @@ export default function Home() {
   const isLoading = profileDefaultsLoading || phase === PHASE.GENERATING || phase === PHASE.SEARCHING || phase === PHASE.RERANKING;
   const canStop = isLoading && !profileDefaultsLoading;
 
-  const orderedCandidates = useMemo(() => {
-    return candidates;
-  }, [candidates]);
-
   const savedIds = useMemo(
     () => new Set(savedPeople.map((person) => Number(person.authorId))),
     [savedPeople]
@@ -1547,7 +1546,7 @@ export default function Home() {
           phase,
           current_query: currentQuery || null,
           candidate_count: candidates.length,
-          top_candidate_id: orderedCandidates[0]?.author_id || null,
+          top_candidate_id: candidates[0]?.author_id || null,
         },
       });
         setReportStatus("Thanks! Your feedback has been recorded.");
@@ -1595,7 +1594,8 @@ export default function Home() {
     <ResultsWorkspace
       copy={resultsCopy}
       candidates={candidates}
-      orderedCandidates={orderedCandidates}
+      validationStatus={shortlistStatus}
+      onRetryValidation={() => setShortlistAttempt(value => value + 1)}
       rerankedMap={rerankedMap}
       phase={phase}
       currentQuery={currentQuery}
@@ -1710,7 +1710,7 @@ export default function Home() {
           onStop={handleStop}
           onRetry={handleSend}
           onReport={(content) => openReportModal("author-info", content)}
-          citations={orderedCandidates.flatMap((candidate) => rerankedMap[candidate.author_id]?.papers || candidate.papers || []).slice(0, 8)}
+          citations={shortlistStatus === "ready" ? candidates.flatMap(candidate => candidate.papers || []).slice(0, 8) : []}
         />
 
       </div>

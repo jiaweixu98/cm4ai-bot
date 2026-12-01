@@ -18,8 +18,46 @@ export async function fetchAuthorDetails(aid, signal) {
   // Same-origin so Next can proxy to the backend. A cross-origin API base is not
   // reachable from every browser that can open this app.
   const res = await fetch(matrixApiPath(`/api/author/${encodeURIComponent(aid)}/details`), { signal });
-  if (!res.ok) throw new Error("Author details unavailable");
+  if (!res.ok) {
+    const error = new Error("Author details unavailable");
+    error.status = res.status;
+    throw error;
+  }
   return res.json();
+}
+
+// A confirmed missing author or paper may be removed. A failed read must be
+// retried before the saved shortlist can be changed.
+export async function validateShortlistCandidate(person, signal) {
+  const authorId = String(person.author_id);
+  let details;
+  try {
+    details = await fetchAuthorDetails(authorId, signal);
+  } catch (error) {
+    if (error.status === 404) return null;
+    throw error;
+  }
+  const original = person.papers || [];
+  const references = [];
+  const legacyTitles = [];
+  for (const paper of original) {
+    const work = paper.work_id || paper.OpenAlexWork;
+    if (work) references.push({ author_id: authorId, work_id: work });
+    else legacyTitles.push(paper.title || paper.Title);
+  }
+  const response = await fetch(matrixApiPath("/api/context-publications/resolve"), {
+    method: "POST", signal, headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ author_id: authorId, references, legacy_titles: legacyTitles }),
+  });
+  if (!response.ok) throw new Error("Publication validation failed");
+  const { selected_publications: live } = await response.json();
+  if (!Array.isArray(live)) throw new Error("Invalid publication response");
+  const papers = original.flatMap(paper => {
+    const work = paper.work_id || paper.OpenAlexWork;
+    const match = live.find(row => work ? row.work_id === work : row.title === (paper.title || paper.Title));
+    return match ? [{ ...paper, work_id: match.work_id, title: match.title, year: match.year }] : [];
+  });
+  return papers.length ? { ...person, name: details.name, affiliation: details.affiliation || "", papers } : null;
 }
 
 export async function searchPeopleByName(name, signal) {
