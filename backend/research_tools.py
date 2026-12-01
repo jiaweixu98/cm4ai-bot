@@ -255,7 +255,12 @@ class ResearchTools:
             allowed = self.library.eligible_work_ids(author_id,affiliation)
             if author_id == str(self.self_id) and getattr(self,'publication_scope','eligible') == 'selected':
                 allowed &= {p['work_id'] for p in getattr(self,'selected_publication_refs',[]) if p['author_id'] == author_id}
-            papers = [library_paper(p) for p in self.library.publication_page(author_id,limit=24,affiliation=affiliation)['papers'] if p['work_id'] in allowed]
+                # Explicit choices may be older than the first profile page.
+                # Resolve the selected IDs directly after applying eligibility.
+                papers = [library_paper(p) for work_id in sorted(allowed)
+                          if (p := self.library.work(work_id))]
+            else:
+                papers = [library_paper(p) for p in self.library.publication_page(author_id,limit=24,affiliation=affiliation)['papers'] if p['work_id'] in allowed]
         elif self.library is not None and hasattr(self.library, 'author_works'):
             papers = [library_paper(p) for p in self.library.author_works(author_id)[:24]]
         # A lexical ordering of the available titles, not a scientific fit score.

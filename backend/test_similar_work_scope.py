@@ -110,6 +110,15 @@ class SimilarWorkScopeTests(unittest.TestCase):
         tools = self.tools(Mock(side_effect=RuntimeError('backend unavailable')))
         self.assertEqual(tools.find_similar_work('')['status'], 'unavailable')
 
+    def test_selected_paper_outside_recent_page_is_still_readable(self):
+        tools = self.tools(Mock(return_value=[]))
+        tools.publication_scope = 'selected'
+        tools.selected_publication_refs = [{'author_id': '1', 'work_id': 'W2'}]
+        # The chosen paper can be older than the recent profile page.
+        self.library.publication_page = Mock(return_value={'papers': [self.library.work('W1')]})
+        result = tools.read_person_evidence('1', '')
+        self.assertEqual([p['work_id'] for p in result['person']['papers']], ['W2'])
+
     def test_matched_paper_removed_after_retrieval_is_not_cited(self):
         callback = Mock(return_value=[{'author_id': '2', 'their_work_id': 'W3',
                                       'their_title': 'Research topic W3', 'your_work_id': 'W1'}])
