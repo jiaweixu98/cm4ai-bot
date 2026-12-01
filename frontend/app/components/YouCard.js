@@ -6,7 +6,7 @@ import { matrixApiPath } from "../lib/apiPath.mjs";
 const affiliation = value => ["unknown", "affiliation unavailable"].includes(String(value || "").toLowerCase()) ? "" : value;
 import { publicationKey as key, selectPublications, removePublication, useEligiblePublications } from "../lib/contextChoices.mjs";
 
-export default function YouCard({ savedPeople = [], linked, aid, authorInfo, seekerName, choices, onChoices, onOpenProfile, people = [], workingContext = {}, attachments = [], onClose }) {
+export default function YouCard({ linked, aid, authorInfo, seekerName, choices, onChoices, onOpenProfile, people = [], workingContext = {}, attachments = [], onClose }) {
   const [details, setDetails] = useState(null);
   const [livePeople, setLivePeople] = useState([]);
   const [author, setAuthor] = useState(linked ? String(aid) : "");
@@ -110,7 +110,7 @@ export default function YouCard({ savedPeople = [], linked, aid, authorInfo, see
             : <p className="you-name">{seekerName}</p>}
           {affiliation(details?.affiliation) && <p className="you-affiliation">{details.affiliation}</p>}
         </section>}
-        <ResearchContextEditor value={choices.personalContext} onChange={personalContext => onChoices({...choices, personalContext})} savedPeople={savedPeople} />
+        <ResearchContextEditor value={choices.personalContext} onChange={patch => onChoices(current => ({ ...current, personalContext: { ...current.personalContext, ...patch } }))} />
         {!!details?.topics?.length && <section><h3 className="context-section-label">Topics</h3><p className="you-note">{details.topics.join(" · ")}</p></section>}
         {!!livePeople.length && <section><h3 className="context-section-label">Selected people</h3><ul className="context-people">{livePeople.map(p => <li key={p.authorId}><button className="you-name" onClick={() => onOpenProfile(p.authorId)}>{p.name}</button>{affiliation(p.affiliation) && <p className="you-affiliation">{p.affiliation}</p>}</li>)}</ul></section>}
         {linked && <fieldset className="context-publication-scope">
