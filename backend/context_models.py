@@ -9,7 +9,7 @@ class SelectedPublication(BaseModel):
 
 
 class PublicationFilter(BaseModel):
-    author_id: str = Field(max_length=20, pattern=r'^\d+$')
+    author_id: str = Field(max_length=20, pattern=r'^-?[1-9]\d*$')
     affiliation: str = Field(default='all',max_length=600)
 
 

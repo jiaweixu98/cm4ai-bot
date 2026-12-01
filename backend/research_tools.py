@@ -8,6 +8,7 @@ import os
 import re
 import time
 from typing import Callable
+from catalog_context import ContextLibrary, is_author_id, is_catalog_author
 from urllib import error as urllib_error
 from urllib import parse as urllib_parse
 from urllib import request as urllib_request
@@ -71,6 +72,8 @@ def _clip_abstract(text) -> str:
 def _papers_for_question(library, author_id, question: str, limit: int = 2) -> list[dict]:
     """Papers of this person closest to the question. Vector closeness when the
     paper index is loaded, otherwise the keyword overlap lookup."""
+    if is_catalog_author(author_id):
+        return library.matched_papers(author_id, question, limit)
     try:
         from paper_vectors import load_paper_index
 
@@ -91,7 +94,8 @@ def library_paper(row: dict) -> dict:
     """A papers.sqlite row in the catalog's paper shape, abstract included."""
     return {"Title": row["title"], "PubYear": row.get("year"), "Venue": row.get("venue") or "",
             "DOI": row.get("doi"), "PMID": row.get("pmid"), "CitedCount": row.get("cited_by"),
-            "OpenAlexWork": row.get("work_id"), "Abstract": row.get("abstract") or ""}
+            "work_id": row.get("work_id"), "OpenAlexWork": row.get("work_id") if not str(row.get("work_id", "")).startswith("catalog:") else None,
+            "Abstract": row.get("abstract") or "", "url": row.get("url")}
 
 
 def _with_excerpt(record: dict) -> dict:
@@ -230,8 +234,8 @@ class ResearchTools:
                 doi = f"https://doi.org/{doi.removeprefix('doi:')}"
             if "url" not in record and (doi or pmid.isdigit()):
                 record["url"] = doi or f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/"
-            if paper.get("OpenAlexWork") and "work_id" not in record:
-                record["work_id"] = str(paper["OpenAlexWork"])
+            if (paper.get("work_id") or paper.get("OpenAlexWork")) and "work_id" not in record:
+                record["work_id"] = str(paper.get("work_id") or paper["OpenAlexWork"])
             if paper.get("Abstract") and not record.get("abstract"):
                 record.update(abstract=_clip_abstract(paper["Abstract"]), text_level="abstract")
         self.evidence[eid] = record
@@ -241,7 +245,7 @@ class ResearchTools:
         author_id = str(author_id).strip()
         if self.library is not None and hasattr(self.library,'canonical_author'):
             author_id = self.library.canonical_author(author_id)
-        if not author_id.isdigit() or len(author_id) > 20:
+        if not is_author_id(author_id):
             return None
         raw = self.details(author_id)
         if not raw or not raw.get("name") or raw["name"] in {"Unknown", "Researcher"}:
@@ -255,7 +259,12 @@ class ResearchTools:
             allowed = self.library.eligible_work_ids(author_id,affiliation)
             if author_id == str(self.self_id) and getattr(self,'publication_scope','eligible') == 'selected':
                 allowed &= {p['work_id'] for p in getattr(self,'selected_publication_refs',[]) if p['author_id'] == author_id}
-            papers = [library_paper(p) for p in self.library.publication_page(author_id,limit=24,affiliation=affiliation)['papers'] if p['work_id'] in allowed]
+                # Explicit choices may be older than the first profile page.
+                # Resolve the selected IDs directly after applying eligibility.
+                papers = [library_paper(p) for work_id in sorted(allowed)
+                          if (p := self.library.work(work_id))]
+            else:
+                papers = [library_paper(p) for p in self.library.publication_page(author_id,limit=24,affiliation=affiliation)['papers'] if p['work_id'] in allowed]
         elif self.library is not None and hasattr(self.library, 'author_works'):
             papers = [library_paper(p) for p in self.library.author_works(author_id)[:24]]
         # A lexical ordering of the available titles, not a scientific fit score.
@@ -328,6 +337,9 @@ class ResearchTools:
         focal = str(author_id or self.self_id)
         if self.library is not None and hasattr(self.library,'canonical_author'):
             focal = self.library.canonical_author(focal)
+        if is_catalog_author(focal):
+            return {'status':'unavailable','reason':'not_indexed','people':[],
+                    'message':'This curated profile has no indexed coauthor record yet. Its publications can still be used as research context.'}
         if not focal.isdigit(): return {'status':'needs_person','people':[]}
         if self.library is None: return {'status':'unavailable','people':[]}
         filters = getattr(self,'publication_filters',[])
@@ -337,7 +349,11 @@ class ResearchTools:
         if selected and not works:
             return {'status':'needs_selection','people':[], 'message':'Select publications by this researcher, or use all eligible publications.'}
         from paper_discovery import explore
-        result = explore(self.library,focal,specialty,institution,'',from_year,to_year,
+        # This operation only supports indexed authors. Keep all shared cache
+        # state (including byte accounting) on the original snapshot library.
+        indexed = self.library.snapshot if isinstance(self.library, ContextLibrary) else self.library
+        if indexed is None: return {'status':'unavailable','people':[]}
+        result = explore(indexed,focal,specialty,institution,'',from_year,to_year,
                          limit=limit,
                          affiliation_lookup=lambda aid: (self.details(aid) or {}).get("affiliations", []),
                          work_ids=works,publication_affiliation=affiliation)
@@ -347,6 +363,12 @@ class ResearchTools:
         self._charge("resolve_person")
         name = name.strip()[:200]
         rows = self.lookup(name, 8) if len(name) >= 2 else []
+        # The current curated profile may not yet be in the snapshot name index.
+        ids = {str(row['author_id']) for row in rows}
+        for person in self.people.values():
+            if (is_catalog_author(person['author_id']) and person['author_id'] not in ids
+                    and _normalize_title(person.get('name','')) == _normalize_title(name)):
+                rows = [*rows, person]
         for row in rows:
             self._remember({**row, "author_id": str(row["author_id"])})
         return {"status": "not_found" if not rows else "resolved" if len(rows) == 1 else "ambiguous",
@@ -452,11 +474,11 @@ class ResearchTools:
         """The similar-work paper, with its abstract, as this person's cited evidence."""
         paper = None
         work_id = str(row.get("their_work_id") or "").strip()
+        if self.library is not None and hasattr(self.library, 'eligible_work_ids'):
+            if not work_id or work_id not in self.library.eligible_work_ids(author_id):
+                return None
         if self.library is not None and work_id:
-            try:
-                found = self.library.work(work_id)
-            except Exception:
-                found = None
+            found = self.library.work(work_id)
             if found and found.get("title"):
                 paper = library_paper(found)
         if paper is None and row.get("their_title"):
@@ -473,14 +495,30 @@ class ResearchTools:
         """
         self._charge("find_similar_work")
         focal = str(author_id or "").strip() or str(self.self_id or "")
+        if self.library is not None and hasattr(self.library, 'canonical_author'):
+            focal = self.library.canonical_author(focal)
+        if is_catalog_author(focal):
+            return {'status':'unavailable','reason':'not_indexed','people':[],
+                    'message':'This curated profile has no paper vectors yet. Use its publications to describe a research topic instead.'}
         if self.similar is None:
             return {"status": "empty", "people": []}
         if not focal.isdigit():
             return {"status": "empty", "people": [], "reason": "no_focal_person"}
+        own = focal == str(self.self_id)
+        affiliation = next((f['affiliation'] for f in getattr(self, 'publication_filters', [])
+                            if own and self.library is not None and
+                            self.library.canonical_author(f['author_id']) == focal), 'all')
+        selected = own and getattr(self, 'publication_scope', 'eligible') == 'selected'
+        works = [p['work_id'] for p in getattr(self, 'selected_publication_refs', [])
+                 if str(p['author_id']) == focal] if selected else None
+        if selected and not works:
+            return {'status': 'needs_selection', 'people': [],
+                    'message': 'Select publications by this researcher, or use all eligible publications.'}
         try:
-            rows = list(self.similar(focal) or [])
+            rows = list(self.similar(focal, work_ids=works, affiliation=affiliation) or [])
         except Exception:
-            return {"status": "empty", "people": []}
+            return {"status": "unavailable", "people": [],
+                    "message": "Similar-work lookup could not finish. Please retry."}
         people = []
         for row in rows:
             other = str(row.get("author_id") or "")
@@ -490,6 +528,8 @@ class ResearchTools:
             if not person:
                 continue
             pinned = self._pin_matched_paper(other, row)
+            if not pinned:
+                continue
             papers = list(person.get("papers") or [])
             if pinned:
                 papers = [pinned] + [p for p in papers if p.get("evidence_id") != pinned.get("evidence_id")]
@@ -512,6 +552,9 @@ class ResearchTools:
         self._charge("get_connection")
         if self.path is None:
             raise ValueError("Coauthor connections are unavailable")
+        if any(is_catalog_author(aid) for aid in (from_id, to_id)):
+            return {'status':'unavailable','reason':'not_indexed','path':[],
+                    'message':'A curated profile in this request has no indexed coauthor record yet.'}
         ends = [self._person(from_id, limit=0), self._person(to_id, limit=0)]
         if not all(ends):
             return {"status": "not_found", "path": []}
@@ -717,6 +760,9 @@ class ResearchTools:
         return self.library.by_title(record.get("title"), record.get("year"))
 
     def _library_record(self, row: dict) -> dict:
+        if str(row['work_id']).startswith('catalog:'):
+            author_id = row['work_id'].split(':')[1]
+            return self._remember_paper(author_id, library_paper(row))
         openalex_id = f"https://openalex.org/{row['work_id']}"
         eid = "work:" + hashlib.sha256(openalex_id.encode()).hexdigest()[:20]
         authors = []

@@ -1,5 +1,6 @@
 """Explicit, live publication references for each conversation."""
 from paper_library import title_key
+from catalog_context import is_author_id
 
 
 def resolve_references(library, references=(), legacy_titles=(), author_id='', filters=()):
@@ -7,7 +8,7 @@ def resolve_references(library, references=(), legacy_titles=(), author_id='', f
     refs = list(references or [])[:8]
     # Only older explicit 'chosen' titles reach this migration. Automatic recent
     # papers never become selections. Ambiguous or hidden titles are discarded.
-    if legacy_titles and str(author_id).isdigit():
+    if legacy_titles and is_author_id(author_id):
         aid = library.canonical_author(author_id)
         works = library.author_works(aid)
         for title in legacy_titles[:8]:
@@ -28,7 +29,7 @@ def revalidate_session(session, library):
         (library.canonical_author(str(f.get('author_id',''))) if library is not None else str(f.get('author_id',''))) == owner]
     filters = [{'author_id':str(f['author_id']),'affiliation':f.get('affiliation','all')}
         for f in own_filters[:25]
-        if isinstance(f,dict) and str(f.get('author_id','')).isdigit() and len(str(f['author_id']))<=20
+        if isinstance(f,dict) and is_author_id(f.get('author_id','')) and len(str(f['author_id']))<=20
         and isinstance(f.get('affiliation','all'),str) and len(f.get('affiliation','all'))<=600]
     discarded_filter = len(filters) != len(own_filters)
     valid_filters = []
