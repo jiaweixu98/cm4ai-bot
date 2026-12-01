@@ -1,0 +1,37 @@
+# Ask TalentKG quality review — December 1, 2026
+
+Review base: `origin/main` at `c23742d`. Changes are on `codex/quality-review-20261201`; no production deployment or merge into main was performed.
+
+## Confirmed defects and changes
+
+| Issue | User-visible effect | Implemented change |
+| --- | --- | --- |
+| [37](https://github.com/jiaweixu98/cm4ai-bot/issues/37) | Similar-work recommendations could use publications removed from chat context or excluded by affiliation/eligibility rules. | Carry selected IDs and affiliation into retrieval; apply source and target eligibility; preserve explicit empty selection. Unavailable evidence is not reported as an empty scientific result. |
+| [38](https://github.com/jiaweixu98/cm4ai-bot/issues/38) | A candidate matching several focal papers could be ranked using the first, weaker pair. | Retain each candidate-paper pair's minimum distance before ranking and diversification. |
+| [39](https://github.com/jiaweixu98/cm4ai-bot/issues/39) | An older selected paper disappeared from a subsequent evidence lookup if outside the first 24 profile papers. | Resolve explicit selected IDs directly after eligibility checks. |
+| [40](https://github.com/jiaweixu98/cm4ai-bot/issues/40) | Opening examples invented the user's field or proposed study when interests were unset. | Retain six workflows; use opted-in interests, selected papers, or the linked profile. Empty-context examples ask for the user's own goal. Remove unused competing starter definitions. |
+| [41](https://github.com/jiaweixu98/cm4ai-bot/issues/41) | Enter during Chinese/Japanese/Korean text composition could send an unfinished message. | Ignore composition-confirmation key events while retaining ordinary Enter and the send button. |
+| [31](https://github.com/jiaweixu98/cm4ai-bot/issues/31) | A temporary Graph outage was cached as a missing author or no collaborators for 60 seconds. Caches had no size cap. | Separate outage from confirmed absence; return retryable 503; preserve exclusion safety. Bound each cache to 512 entries and 16 MiB of serialized data, with monotonic TTL, LRU eviction, locking and copies. Parallel misses may perform parallel reads; network calls do not hold a cache lock. |
+| [42](https://github.com/jiaweixu98/cm4ai-bot/issues/42) | Installed Next and transitive packages had published advisories. | Pin Next 16.4.6 within the existing major version and update compatible transitive dependencies. The resulting npm audit reports zero advisories. This is dependency evidence, not a claim that every advisory was exploitable in this deployment. |
+
+The similar-work regression suite was run against the old implementation and demonstrated wrong ranking, ignored scope, and incorrect outage/empty behavior before the patch. The composer regression was reproduced in the actual local browser: a composing Enter sent a request before the fix and preserves the draft afterward.
+
+## Verification
+
+- Backend: `python -m unittest discover -p 'test_*.py'`, with an explicit disposable `TEST_DATABASE_URL` on localhost:55432. Covers session ownership, optimistic revisions, 50 independent owners, hidden-chat late writes, publication corrections/eligibility, context restoration, agent recovery/cancellation, metadata outages/caching, and tool evidence contracts.
+- Frontend: every `frontend/scripts/*-test.mjs` passes. These include saved people, standalone graph-session bootstrap, per-chat attachments/drafts, SSE cleanup, empty selection, starters and follow-ups.
+- `frontend/scripts/review-chat-ui-smoke.cjs`: actual local Chrome against the production Next build; six workflows each for guest, Google-unlinked and ORCID-linked **fixture states** (18 opening flows), followed by continuation/history assertions. Also checks IME confirmation, a temporary chat failure and recovery, and a 390px viewport. HTTP model/account replies are fixtures; this does not verify external OAuth or model answer quality.
+- `backend/research_contract_smoke.py`: offline research-answer grounding and tool contracts pass.
+- `npm run build` passes with Next 16.4.6; `npm audit` reports zero advisories.
+- A pre-existing macOS test failure compared a canonical `/private/var` path with a `/var` alias. The assertion now compares resolved paths; production path resolution is unchanged.
+
+The local review venv contains only test dependencies. Running these checks does not load or mutate production users, conversations, or deployment state. The live-model scenario script remains opt-in; its inputs now provide explicit test goals after the neutral opening examples.
+
+## Coverage and remaining work
+
+This first pass reviewed the active Chat startup/handoff, composer, history persistence, context serialization, agent input/tool setup, evidence selection/rendering, similar-work retrieval and Graph metadata boundaries. It is not a claim that every line of the repository or every real model outcome has been reviewed.
+
+- Catalog-only Graph authors use negative IDs. Startup accepts these, while several research/publication paths assume snapshot-backed positive IDs. This is being addressed separately on a retained feature branch, with catalog-response and account fixtures.
+- [30](https://github.com/jiaweixu98/cm4ai-bot/issues/30) remains: the shared inference queue and per-model timeout do not establish an end-to-end latency bound. It requires queue/cancellation and mixed-workload evaluation, not an arbitrary increase to the concurrency limit.
+- Real external Google/ORCID login, live provider errors, real model recommendations, full production-data retrieval performance, and a final independent review are separate gates. No production-ready claim is made from fixture UI tests alone.
+- The iframe bridge currently accepts a referrer-derived parent origin and posts to `*`. Its trust contract needs defensive review with the graph integration; no adversarial traffic was sent.
