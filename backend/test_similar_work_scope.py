@@ -55,6 +55,11 @@ class SimilarWorkScopeTests(unittest.TestCase):
         self.library = Library()
         self.vector = vectors()
 
+    def test_nearest_pair_is_kept_when_a_candidate_matches_multiple_focal_papers(self):
+        rows = self.vector.similar_work(1, self.library, {1})
+        self.assertEqual(rows[0]['author_id'], 2)
+        self.assertEqual(rows[0]['your_work_id'], 'W2')
+
     def test_ineligible_focal_and_candidate_publications_are_not_used(self):
         self.library.allowed['1'] = {'W1'}
         self.library.allowed['3'] = set()

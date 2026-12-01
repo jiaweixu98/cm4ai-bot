@@ -238,8 +238,7 @@ class PaperVectors:
         queries = np.ascontiguousarray(self.matrix[selected], dtype=np.float32)
         distances, indices = self.index.search(queries, min(SIMILAR_NEIGHBORS, self.index.ntotal))
         focal = int(author_id)
-        pairs = []
-        seen = set()
+        best_pairs = {}
         eligible = {}
         for query_slot, (dist_row, hit_row) in enumerate(zip(distances, indices)):
             query_row = int(selected[query_slot])
@@ -258,13 +257,15 @@ class PaperVectors:
                         eligible[other] = library.eligible_work_ids(other)
                     if self.ids[hit] not in eligible[other]:
                         continue
-                    if (other, hit) in seen:
-                        continue
-                    seen.add((other, hit))
-                    pairs.append((distance, other, hit, query_row))
+                    # The same candidate paper can match multiple focal papers.
+                    # Keep its closest pair, not whichever query was visited first.
+                    pair = (distance, other, hit, query_row)
+                    key = (other, hit)
+                    if key not in best_pairs or pair < best_pairs[key]:
+                        best_pairs[key] = pair
         # One person and one of their papers per row, closest pairs first, so the
         # list does not repeat the same nearby paper under every coauthor's name.
-        pairs.sort(key=lambda item: (item[0], item[1]))
+        pairs = sorted(best_pairs.values())
         from paper_library import title_key
 
         used_people, used_papers, used_titles = set(), set(), set()
