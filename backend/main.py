@@ -2375,12 +2375,17 @@ class SearchRequest(BaseModel):
     research_plan: ResearchPlan | None = None
 
 
-@app.post("/api/search")
-async def search(req: SearchRequest, request: Request):
-    started = time.perf_counter()
+# A worker process may run one model-backed people search at a time. A short,
+# bounded queue absorbs ordinary overlaps without filling the shared executor.
+_search_worker = asyncio.BoundedSemaphore(1)
+_search_waiters = asyncio.BoundedSemaphore(4)
+_SEARCH_QUEUE_TIMEOUT = 1.5
+
+
+def _search_people(req: SearchRequest, outside_only: bool):
     nodes = load_author_nodes()
     query = _plan_retrieval_query(req.research_plan.fields, req.query) if req.research_plan else req.query
-    if req.bridge2ai_only:
+    if req.bridge2ai_only and not outside_only:
         query_embedding = _model_encode(query)
         _, nearest = _preview_similar_authors(query_embedding, req.top_k, True)
         excluded = {str(author_id) for author_id in req.team_member_ids}
@@ -2398,51 +2403,64 @@ async def search(req: SearchRequest, request: Request):
             for item in nearest
             if str(item["author_id"]) not in excluded
         ]
-        payload = {"candidates": _attach_matched_papers(results, query), "total": len(results)}
-        _log_matrix_search(request, req, payload, started, "ok")
-        return payload
+        return {"candidates": _attach_matched_papers(results, query), "total": len(results)}
 
     linked = _is_linked_author_id(req.aid)
     candidates = _retrieve_candidates(
         query,
         req.aid,
         req.top_k,
-        network_weighting=not req.outside_network and linked,
+        network_weighting=not outside_only and not req.outside_network and linked,
         exclude_collaborators=linked,
         exclude_author_ids=req.team_member_ids,
         team_member_ids=req.team_member_ids,
     )
     results = [_serialize_search_candidate(author_id, score, nodes) for author_id, score in candidates]
-    payload = {"candidates": _attach_matched_papers(results, query), "total": len(results)}
+    return {"candidates": _attach_matched_papers(results, query), "total": len(results)}
+
+
+def _search_finished(work):
+    _search_worker.release()
+    # The client can leave while native inference is running. Consume any
+    # late error even if its request is no longer waiting for the result.
+    if not work.cancelled():
+        work.exception()
+
+
+async def _run_people_search(req: SearchRequest, request: Request, outside_only: bool):
+    started = time.perf_counter()
+    busy = "Researcher search is busy. Please retry shortly."
+    if _search_waiters.locked():
+        raise HTTPException(429, busy, headers={"Retry-After": "2"})
+    async with _search_waiters:
+        try:
+            await asyncio.wait_for(_search_worker.acquire(), timeout=_SEARCH_QUEUE_TIMEOUT)
+        except TimeoutError:
+            raise HTTPException(429, busy, headers={"Retry-After": "2"}) from None
+
+    try:
+        if await request.is_disconnected():
+            raise HTTPException(499, "Search cancelled before retrieval started.")
+        work = asyncio.get_running_loop().run_in_executor(None, _search_people, req, outside_only)
+    except BaseException:  # Cancellation, disconnect or executor shutdown before submission.
+        _search_worker.release()
+        raise
+    work.add_done_callback(_search_finished)
+    # Cancelling the wait cannot stop PyTorch. Only the completed job frees the slot.
+    payload = await asyncio.shield(work)
     _log_matrix_search(request, req, payload, started, "ok")
     return payload
+
+
+@app.post("/api/search")
+async def search(req: SearchRequest, request: Request):
+    return await _run_people_search(req, request, outside_only=False)
 
 
 @app.post("/api/search-outside-network")
 async def search_outside_network(req: SearchRequest, request: Request):
-    """Collaborator search for team-building rather than for the atlas.
-
-    Same retrieval and the same exclusion of existing collaborators as
-    /api/search when the caller is linked, but graph proximity does not weight
-    the ranking.
-    """
-    started = time.perf_counter()
-    nodes = load_author_nodes()
-    linked = _is_linked_author_id(req.aid)
-    query = _plan_retrieval_query(req.research_plan.fields, req.query) if req.research_plan else req.query
-    candidates = _retrieve_candidates(
-        query,
-        req.aid,
-        req.top_k,
-        network_weighting=False,
-        exclude_collaborators=linked,
-        exclude_author_ids=req.team_member_ids,
-        team_member_ids=req.team_member_ids,
-    )
-    results = [_serialize_search_candidate(author_id, score, nodes) for author_id, score in candidates]
-    payload = {"candidates": _attach_matched_papers(results, query), "total": len(results)}
-    _log_matrix_search(request, req, payload, started, "ok")
-    return payload
+    """Exclude existing collaborators without weighting the ranking by graph proximity."""
+    return await _run_people_search(req, request, outside_only=True)
 
 
 class RerankRequest(BaseModel):
