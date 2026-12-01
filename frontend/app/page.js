@@ -22,7 +22,6 @@ import { contextChoicesForRequest, ownPublicationChoices } from "./lib/contextCh
 import { accountSavedPeople } from "./lib/savedPeople.mjs";
 import { BRIDGE_MSG, inBridgeIframe, isBridgeOrigin, postToBridge } from "./lib/bridgeHost";
 import {
-  PERSONA_COPY,
   UNLINKED_AID,
   inferPersonaIntent,
   parseAidParam,
@@ -184,8 +183,6 @@ export default function Home() {
     attachmentReadsRef.current.clear();
   }, []);
 
-  const copy = PERSONA_COPY[intent] || PERSONA_COPY.collaborator;
-  const resultsCopy = PERSONA_COPY[searchIntent] || copy;
   const linked = aid !== UNLINKED_AID;
   const inIframe = embedded;
   const focalName = authorInfo?.name || seekerName;
@@ -1592,7 +1589,6 @@ export default function Home() {
   const selectedContextNames = contextPeople.map((person) => person.name);
   const inlineResults = hasResultWorkspace ? (
     <ResultsWorkspace
-      copy={resultsCopy}
       candidates={candidates}
       validationStatus={shortlistStatus}
       onRetryValidation={() => setShortlistAttempt(value => value + 1)}

@@ -248,9 +248,9 @@ acceptance journeys and must not be claimed from URL-identity or API fixtures.
 ## Source of truth
 
 - `frontend/app/lib/contextStarters.mjs`: visible contextual starter questions.
-- `frontend/app/lib/personaConfig.js`: scientific example defaults and persona fallbacks.
+- `frontend/app/lib/personaConfig.js`: intent detection for mentor and collaborator conversations.
 - `frontend/app/page.js`: selected-context/handoff prompts and active-filter state.
-- `frontend/app/lib/matrixUi.js`: top-result follow-up template.
+- `frontend/app/lib/conversationFollowUps.mjs`: filters and deduplicates suggestions from the current reply.
 - `backend/research_agent.py` and `backend/research_skills.py`: task/wording/tool rules.
 - `backend/paper_discovery.py`, `research_tools.py`, `paper_library.py`: retrieval,
   identity, evidence and publication eligibility.
