@@ -45,7 +45,7 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 resolve_snapshot(directory)
             (base / 'release/snapshot_manifest.json').write_text(json.dumps({'snapshot_version': 'v1'}))
-            self.assertEqual(resolve_snapshot(directory), str(base / 'release'))
+            self.assertEqual(resolve_snapshot(directory), str((base / 'release').resolve()))
 
     def test_display_filter_and_tolerant_numbers(self):
         import sys

@@ -29,42 +29,6 @@ export function inferPersonaIntent(value, fallback = "collaborator") {
   return fallback === "mentor" ? "mentor" : "collaborator";
 }
 
-export const GENERAL_STARTERS = [
-  {
-    intent: "mentor",
-    icon: "mentor",
-    label: "Find a mentor",
-    prompt: "I'm a wet-lab biologist moving into AI-ready data standards. Who could I learn from?",
-  },
-  {
-    intent: "collaborator",
-    icon: "team",
-    label: "Build a team",
-    prompt: "I'm planning a study to deploy a sepsis early-warning model across hospitals. Who could help with the clinical, machine learning, and implementation work?",
-  },
-  {
-    intent: "collaborator",
-    icon: "sparkle",
-    label: "Find a niche",
-    prompt: "I work on federated learning with EHR data. What promising research directions could I explore?",
-  },
-];
-
-export const SHOWCASE_STARTERS = [
-  { intent: "collaborator", icon: "sparkle", label: "Explore", prompt: "Who are my top 10 recorded coauthors? Which publications do we share?" },
-  { intent: "collaborator", icon: "team", label: "Collaborate", prompt: "I'm planning a study combining clinical phenotyping and responsible AI. Which Bridge2AI researchers could I collaborate with?" },
-  { intent: "collaborator", icon: "sparkle", label: "Promote", prompt: "I'm proposing a paper on pathway enrichment and gene-expression networks for interpreting disease-associated molecular phenotypes. Who would be a relevant research audience? Please suggest up to four researchers." },
-];
-
-export function showcaseStarters(profileName, linked = Boolean(profileName)) {
-  return SHOWCASE_STARTERS.map(starter => {
-    if (starter.label !== 'Explore') return starter;
-    if (!linked) return {...starter, prompt: "Help me choose a researcher and explore their recorded coauthors, with shared publications. I’d like to filter by publication date or current affiliation."};
-    if (!profileName) return starter;
-    return {...starter, prompt: 'Who are my top 10 recorded coauthors? Which publications do we share?'};
-  });
-}
-
 export function parseAidParam(value) {
   const aid = String(value || "").trim();
   if (!aid || aid.toLowerCase() === UNLINKED_AID) return UNLINKED_AID;

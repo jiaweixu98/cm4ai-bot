@@ -93,6 +93,9 @@ export default function ChatPane({
   };
 
   const handleKeyDown = (event) => {
+    // Enter confirms a candidate while Chinese/Japanese/Korean input is composing.
+    // keyCode 229 covers browsers that end composition before the final keydown.
+    if (event.nativeEvent?.isComposing || event.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
       event.preventDefault();
       onSend();
@@ -446,7 +449,7 @@ export default function ChatPane({
                   </span>
                   <span className="starter-copy">
                     <span className="starter-label">{starter.label}</span>
-                    <span className="starter-prompt">{starter.prompt}</span>
+                    <span className="starter-prompt">{starter.description || starter.prompt}</span>
                   </span>
                 </button>
               ))}

@@ -182,7 +182,7 @@ def main():
     assert set(research_skills.SKILLS) >= {"find_mentor", "build_team", "find_niche"}
     assert "find_similar_work" in INSTRUCTIONS
 
-    def similar(_author_id):
+    def similar(_author_id, *, work_ids=None, affiliation='all'):
         return [
             {"author_id": "1", "their_title": "Alpha methods for health data", "their_year": 2024,
              "your_title": "Alpha and beta clinical systems", "your_year": 2023,
