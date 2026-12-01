@@ -1710,7 +1710,6 @@ export default function Home() {
           onStop={handleStop}
           onRetry={handleSend}
           onReport={(content) => openReportModal("author-info", content)}
-          citations={shortlistStatus === "ready" ? candidates.flatMap(candidate => candidate.papers || []).slice(0, 8) : []}
         />
 
       </div>

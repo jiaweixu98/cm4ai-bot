@@ -71,9 +71,9 @@ function InlineText({ text, citations }) {
     if (cite) {
       const n = Number(cite[1]);
       const paper = citations[n - 1];
-      const label = paper ? paperTitle(paper) : `Title ${n}`;
+      if (!paper) return <span key={index}>{part}</span>;
       return (
-        <abbr key={index} className="msg-cite" title={label}>
+        <abbr key={index} className="msg-cite" title={paperTitle(paper)}>
           [{n}]
         </abbr>
       );
