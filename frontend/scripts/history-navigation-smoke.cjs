@@ -177,6 +177,64 @@ const pathOf = url => new URL(url).pathname;
     await page.getByRole("button", { name: "New chat", exact: true }).click();
     await page.getByRole("heading", { name: "What should we work on?" }).waitFor();
     assert.equal(await input.inputValue(), "");
+    // A failed mobile read opens the overlay to expose Retry. Success must reveal
+    // the composer without changing the user's saved desktop sidebar preference.
+    const preference = () => page.evaluate(() => sessionStorage.getItem("matrix_history_rail"));
+    await page.evaluate(() => sessionStorage.setItem("matrix_history_rail", "open"));
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(base + "/?aid=unlinked&session=A");
+    await visible("A");
+    const openSidebar = page.getByRole("button", { name: "Open sidebar", exact: true });
+    if (await openSidebar.isVisible()) await openSidebar.click();
+    for (const action of [() => choose("B"), () => retry.click()]) {
+      delayed = delayNext("/api/chat-sessions/B");
+      await action();
+      await delayed.started;
+      await delayed.finish(503);
+      await retry.waitFor();
+      assert.equal(await page.locator(".history-rail.is-overlay").count(), 1);
+    }
+    await retry.click();
+    await visible("B");
+    assert.equal(await page.locator(".rail-scrim").count(), 0);
+    await input.click();
+    await input.fill("Continue on the phone");
+    assert.equal(await preference(), "open");
+    await openSidebar.click();
+    await choose("Mentor");
+    await visible("Mentor");
+    assert.equal(await page.locator(".rail-scrim").count(), 0);
+    await openSidebar.click();
+    await choose("B");
+    await visible("B");
+    assert.equal(await page.locator(".rail-scrim").count(), 0);
+
+    await page.setViewportSize({ width: 1280, height: 860 });
+    const rail = page.getByRole("complementary", { name: "Chat history" });
+    await rail.getByRole("button", { name: "Close sidebar" }).waitFor();
+    delayed = readA();
+    await choose("A");
+    await delayed.started;
+    await delayed.finish(503);
+    await retry.waitFor();
+    delayed = readA();
+    await retry.click();
+    await delayed.started;
+    await rail.getByRole("button", { name: "Close sidebar" }).click();
+    await delayed.finish();
+    await visible("A");
+    await rail.getByRole("button", { name: "Open sidebar" }).waitFor();
+    assert.equal(await preference(), "closed");
+    await page.setViewportSize({ width: 390, height: 844 });
+    const overlay = page.locator(".history-rail.is-overlay");
+    await overlay.getByRole("button", { name: "Close sidebar" }).click();
+    await page.locator(".sidebar-toggle").click();
+    await choose("B");
+    await visible("B");
+    assert.equal(await preference(), "closed");
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await rail.getByRole("button", { name: "Open sidebar" }).waitFor();
+    console.log("PASS repeated mobile retry, tappable composer and preserved desktop sidebar preferences.");
     assert.deepEqual(errors, []);
     console.log("PASS latest selection, reselect, failed stale read, new-chat overlap, blocked cross-chat submits, detail retry after repeated failures, busy confirmation and cross-intent navigation.");
   } finally {
