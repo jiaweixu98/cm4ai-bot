@@ -26,7 +26,11 @@ class ContextLibrary:
         return getattr(self.snapshot, name)
 
     def canonical_author(self, author_id):
-        if is_catalog_author(author_id) or self.snapshot is None:
+        if is_catalog_author(author_id):
+            record = self.catalog(author_id) or {}
+            target = str(record.get('id') or author_id)
+            return target if is_catalog_author(target) else str(author_id)
+        if self.snapshot is None:
             return str(author_id)
         return self.snapshot.canonical_author(author_id)
 
@@ -34,6 +38,10 @@ class ContextLibrary:
         aid = str(author_id)
         if aid not in self._catalogs:
             self._catalogs[aid] = self.catalog_lookup(aid)
+            record = self._catalogs[aid] or {}
+            target = str(record.get('id') or '')
+            if is_catalog_author(target):
+                self._catalogs[target] = self._catalogs[aid]
         return self._catalogs[aid]
 
     def correction_revision(self):
@@ -89,7 +97,7 @@ class ContextLibrary:
             return self.snapshot.publication_page(author_id,query,offset,limit,affiliation)
         _, _, policy = self.publication_condition(author_id,affiliation)
         papers = [p for p in self.author_works(author_id) if query.casefold() in p['title'].casefold()]
-        return dict(author_id=str(author_id),papers=papers[offset:offset+limit],total=len(papers),
+        return dict(author_id=self.canonical_author(author_id),papers=papers[offset:offset+limit],total=len(papers),
                     offset=offset,limit=limit,revision=0,snapshot_version=self.snapshot_version,**policy)
 
     def selected_publications(self, references, filters=()):

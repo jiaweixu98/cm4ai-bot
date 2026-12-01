@@ -143,6 +143,19 @@ class CatalogContextTests(unittest.TestCase):
         self.assertEqual(record['url'],'https://doi.org/10.0000/retina')
         self.assertNotIn('openalex_id',record)
 
+    def test_merged_catalog_alias_uses_canonical_identity_and_discards_stale_selection(self):
+        self.record['id']=-9
+        self.assertEqual(self.library.canonical_author('-1'),'-9')
+        self.assertEqual(self.library.publication_page('-1')['author_id'],'-9')
+        self.assertEqual(self.library.author_works('-1')[0]['work_id'],'catalog:-9:101')
+        current={'author_id':'-9','work_id':'catalog:-9:101'}
+        self.assertEqual(resolve_references(self.library,[current])[0]['author_id'],'-9')
+        restored=revalidate_session({'aid':'-1','state':{'contextChoices':{
+            'publicationScope':'selected','selectedPapers':[{'author_id':'-1','work_id':'catalog:-1:101'}]}}},self.library)
+        self.assertEqual(restored['state']['contextChoices']['publicationScope'],'selected')
+        self.assertEqual(restored['state']['contextChoices']['selectedPapers'],[])
+        self.lookup.assert_called_once_with('-1')
+
     def test_context_operation_refreshes_mutations_after_cached_profile_read(self):
         client=BridgeMetadataClient('http://graph.local/api/catalog','')
         client.authors.put('-1',{'fullName':'Old','papers':[]})
