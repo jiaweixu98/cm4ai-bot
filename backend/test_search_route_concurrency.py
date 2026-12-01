@@ -47,6 +47,8 @@ class SearchRouteConcurrencyTests(unittest.IsolatedAsyncioTestCase):
             "_serialize_search_candidate":lambda aid,score,nodes:dict(self.row),
             "_attach_matched_papers":lambda people,query:people, "_log_matrix_search":Mock(),
             "_model_encode":lambda q:None,
+            "SNAPSHOT_VERSION":"fixture-release", "BRIDGE_INTERNAL_API_TOKEN":"", "Path":Path,
+            "_build_author_preview_embedding":lambda *_:([SimpleNamespace(tolist=lambda:[0.5])],"topic"),
             "np":SimpleNamespace(ndarray=object), "BRIDGE2AI_ONLY_SEARCH_DEPTH":4,
             "load_embeddings_and_index":lambda:(["42","13"],SimpleNamespace(ntotal=2)),
             "load_core_index":lambda:(["42","13"],SimpleNamespace(ntotal=2)),
@@ -56,7 +58,8 @@ class SearchRouteConcurrencyTests(unittest.IsolatedAsyncioTestCase):
             "_search_worker":asyncio.BoundedSemaphore(1), "_search_waiters":asyncio.BoundedSemaphore(1),
             "_SEARCH_QUEUE_TIMEOUT":.1,
         }
-        names = {"SearchRequest","_preview_similar_authors","_search_people","_search_finished","_run_people_search","search","search_outside_network","health"}
+        names = {"SearchRequest","_preview_similar_authors","_search_people","_search_finished","_run_people_search","search","search_outside_network","health",
+                 "AuthorPreviewPaper","AuthorPreviewRequest","author_preview","_load_snapshot_version"}
         source = ast.parse(Path(__file__).with_name("main.py").read_text())
         definitions = [node for node in source.body if getattr(node,"name","") in names]
         exec(compile(ast.Module(body=definitions,type_ignores=[]), "<deployed search routes>", "exec"), self.space)
@@ -106,11 +109,31 @@ class SearchRouteConcurrencyTests(unittest.IsolatedAsyncioTestCase):
                     self.release.set()
                     response = await search
                 self.assertEqual(response.status_code,200)
-                self.assertEqual(response.json(),{"candidates":[self.row],"total":1})
+                self.assertEqual(response.json(),{"candidates":[self.row],"total":1,"snapshot_version":"fixture-release"})
                 self.assertEqual(self.calls[-1][-1], {"network_weighting":route=="search","exclude_collaborators":True,
                                  "exclude_author_ids":["13"],"team_member_ids":["13"]})
         mentor = await self.post("search","topic",bridge2ai_only=True,team_member_ids=["13"])
-        self.assertEqual(mentor.json(),{"candidates":[self.row],"total":1})
+        self.assertEqual(mentor.json(),{"candidates":[self.row],"total":1,"snapshot_version":"fixture-release"})
+
+    async def test_preview_and_both_search_routes_report_the_pinned_release(self):
+        self.space["load_paper_library"] = Mock(side_effect=AssertionError("Read snapshot metadata during request"))
+        preview = await self.request("/api/author-preview", {"full_name":"Research question","papers":[{"title":"topic"}]})
+        self.assertEqual(preview.status_code, 200)
+        self.assertEqual(preview.json()["snapshot_version"], "fixture-release")
+        for route in ("search", "search-outside-network"):
+            response = await self.post(route, "topic")
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["snapshot_version"], "fixture-release")
+
+    def test_snapshot_version_sources_for_catalog_and_index_only_releases(self):
+        manifest = Path(sys.modules["data_loader"].LOCAL_DATA_DIR) / "snapshot_manifest.json"
+        self.space["load_paper_library"] = lambda: None
+        load_version = self.space["_load_snapshot_version"]
+        self.assertEqual(load_version(), "")
+        manifest.write_text('{"snapshot_version":"index-release"}')
+        self.assertEqual(load_version(), "index-release")
+        self.space["load_paper_library"] = lambda: SimpleNamespace(snapshot_version="catalog-release")
+        self.assertEqual(load_version(), "catalog-release")
 
     async def test_core_exclusions_fill_limit_in_eligible_rank_order(self):
         # Legacy indexes may contain several vectors per author. A membership
@@ -138,7 +161,7 @@ class SearchRouteConcurrencyTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual([row["author_id"] for row in preview], ["42", "13"])
                 empty = await self.post("search", "topic", aid="42", team_member_ids=["13","21","34","55"],
                                         bridge2ai_only=True, top_k=2)
-                self.assertEqual(empty.json(), {"candidates": [], "total": 0})
+                self.assertEqual(empty.json(), {"candidates": [], "total": 0, "snapshot_version":"fixture-release"})
 
     async def test_bounded_wait_fast_overflow_and_cancelled_request(self):
         active = asyncio.create_task(self.post("search","hold"))

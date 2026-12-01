@@ -164,10 +164,26 @@ class ResearchPlan(BaseModel):
     clarification_question: str | None = Field(default=None, max_length=400)
     clarification_options: list[str] = Field(default_factory=list, max_length=4)
 
+
+def _load_snapshot_version() -> str:
+    library = load_paper_library()
+    version = getattr(library, "snapshot_version", "")
+    if not version:
+        # Legacy author indexes can be used without a publication catalog.
+        from data_loader import LOCAL_DATA_DIR
+        try:
+            manifest = json.loads((Path(LOCAL_DATA_DIR) / "snapshot_manifest.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return ""
+        version = manifest.get("snapshot_version") if isinstance(manifest, dict) else ""
+    return str(version or "")
+
+
 # Pre-load synchronously BEFORE the event loop starts
 # This avoids PyTorch segfaults inside asyncio loops on Apple Silicon macOS
 logger.info("Pre-loading resources BEFORE starting the FastAPI event loop...")
 load_all()
+SNAPSHOT_VERSION = _load_snapshot_version()
 
 
 # ---------- lifespan ----------
@@ -678,11 +694,6 @@ def _chat_context_summary(req) -> dict:
     }
 
 
-def _snapshot_version() -> str:
-    library = load_paper_library()
-    return str(getattr(library, "snapshot_version", "") or "")[:80]
-
-
 def _decision_trace(trace: list | None, limit: int = 20) -> list[dict]:
     """What the tools were asked and returned: {name, args, result_count, method}."""
     rows = []
@@ -707,7 +718,7 @@ def _chat_response_summary(result: dict | None, req=None, trace: list | None = N
         except Exception as exc:
             logger.warning("usage context summary failed: %s", type(exc).__name__)
     if not isinstance(result, dict):
-        summary.update({"tools": _decision_trace(trace), "snapshot_version": _snapshot_version()})
+        summary.update({"tools": _decision_trace(trace), "snapshot_version": SNAPSHOT_VERSION[:80]})
         return summary
     people = result.get("shortlist") or result.get("candidates") or result.get("people") or []
     plan = result.get("research_plan") if isinstance(result.get("research_plan"), dict) else {}
@@ -728,7 +739,7 @@ def _chat_response_summary(result: dict | None, req=None, trace: list | None = N
         ],
         "topics": fields.get("topic") if isinstance(fields.get("topic"), list) else [],
         "tools": _decision_trace(trace),
-        "snapshot_version": _snapshot_version(),
+        "snapshot_version": SNAPSHOT_VERSION[:80],
         "goal": str(working.get("goal") or "")[:300],
         "followups": [str(item)[:160] for item in followups[:3]],
     })
@@ -1605,6 +1616,7 @@ async def author_preview(req: AuthorPreviewRequest, request: Request):
     )
     embedding, nearest = _preview_similar_authors(author_embedding, req.top_k, req.bridge2ai_only)
     return {
+        "snapshot_version": SNAPSHOT_VERSION,
         "model_name": "specter2_title_mean_preview",
         "preview_text": preview_text,
         "embedding": embedding[0].tolist(),
@@ -2449,6 +2461,7 @@ async def _run_people_search(req: SearchRequest, request: Request, outside_only:
     work.add_done_callback(_search_finished)
     # Cancelling the wait cannot stop PyTorch. Only the completed job frees the slot.
     payload = await asyncio.shield(work)
+    payload["snapshot_version"] = SNAPSHOT_VERSION
     _log_matrix_search(request, req, payload, started, "ok")
     return payload
 
