@@ -181,12 +181,12 @@ class PaperVectors:
         return vector
 
     def matching_papers(self, author_id, question: str, library, limit: int = 2) -> list[dict]:
-        """This person's catalog papers closest to the question, strongest first."""
+        """This person's eligible publications closest to the question, strongest first."""
         rows = self.by_author.get(int(author_id))
         if rows is None or len(rows) == 0 or limit < 1 or not str(question or "").strip():
             return []
-        visible = library.visible_work_ids(author_id)
-        rows = np.asarray([r for r in rows if self.ids[int(r)] in visible], dtype=np.int64)
+        eligible = library.eligible_work_ids(author_id)
+        rows = np.asarray([r for r in rows if self.ids[int(r)] in eligible], dtype=np.int64)
         if len(rows) == 0:
             return []
         scores = np.asarray(self.matrix[rows], dtype=np.float32) @ self.embed(question)

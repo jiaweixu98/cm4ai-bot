@@ -407,10 +407,11 @@ class PaperLibrary:
             cache.popitem(last=False)
         return scores
 
-    def author_rowids(self, author_id) -> list[int]:
+    def eligible_author_rowids(self, author_id) -> list[int]:
+        condition, args, _ = self.publication_condition(author_id)
         return [r[0] for r in self._db().execute(
-            "SELECT p.rowid FROM visible_paper_authors pa JOIN papers p ON p.work_id = pa.work_id WHERE pa.author_id = ?",
-            (int(author_id),)).fetchall()]
+            "SELECT p.rowid FROM visible_paper_authors pa JOIN papers p USING(work_id) "
+            "WHERE pa.author_id = ?" + condition, [int(author_id), *args])]
 
     def shared_years(self, author_id: int) -> dict[int, int]:
         """Latest shared publication year with each catalog coauthor on a joint paper."""
@@ -500,7 +501,7 @@ class PaperLibrary:
         scores = self.score_query(query) if terms else {}
         if not scores:
             return []
-        hits = sorted(((scores[r], r) for r in self.author_rowids(author_id) if r in scores), reverse=True)
+        hits = sorted(((scores[r], r) for r in self.eligible_author_rowids(author_id) if r in scores), reverse=True)
         need = min(2, len(terms))
         weights = {t: self.term_weight(t) for t in terms}
         total = sum(weights.values()) or 1.0
