@@ -55,6 +55,8 @@ const PHASE = {
 
 const SESSION_TOKEN_STORAGE_KEY = "matrix_user_token";
 const RAIL_STORAGE_KEY = "matrix_history_rail";
+const MOBILE_RAIL_STORAGE_KEY = "matrix_history_overlay";
+const NARROW_LAYOUT_QUERY = "(max-width: 720px)";
 
 function sessionFingerprint(messages, state) {
   const source = JSON.stringify({ messages: Array.isArray(messages) ? messages : [], state: state || {} });
@@ -189,26 +191,28 @@ export default function Home() {
   const persistRail = useCallback((open) => {
     setRailOpen(open);
     try {
-      sessionStorage.setItem(RAIL_STORAGE_KEY, open ? "open" : "closed");
+      const key = window.matchMedia(NARROW_LAYOUT_QUERY).matches ? MOBILE_RAIL_STORAGE_KEY : RAIL_STORAGE_KEY;
+      sessionStorage.setItem(key, open ? "open" : "closed");
     } catch {
       // Session storage can be unavailable in a private frame.
     }
   }, []);
 
   useEffect(() => {
-    const narrow = window.matchMedia("(max-width: 720px)");
+    const narrow = window.matchMedia(NARROW_LAYOUT_QUERY);
     const apply = () => {
       setNarrowLayout(narrow.matches);
+      let stored = "";
+      try {
+        stored = (narrow.matches && sessionStorage.getItem(MOBILE_RAIL_STORAGE_KEY))
+          || sessionStorage.getItem(RAIL_STORAGE_KEY) || "";
+      } catch {
+        // Use the default for this layout.
+      }
+      if (stored === "open" || stored === "closed") setRailOpen(stored === "open");
+      else setRailOpen(!narrow.matches);
     };
     apply();
-    let stored = "";
-    try {
-      stored = sessionStorage.getItem(RAIL_STORAGE_KEY) || "";
-    } catch {
-      stored = "";
-    }
-    if (stored === "open" || stored === "closed") setRailOpen(stored === "open");
-    else setRailOpen(!narrow.matches);
     narrow.addEventListener("change", apply);
     return () => {
       narrow.removeEventListener("change", apply);
@@ -301,8 +305,9 @@ export default function Home() {
 
   sessionSnapshotRef.current = { aid, focalName, matrixUserToken, messages, state: buildSessionStateSnapshot() };
 
-  const applySessionSnapshot = useCallback((session) => {
+  const applySessionSnapshot = useCallback((session, revealChat) => {
     resetComposer();
+    if (revealChat && window.matchMedia(NARROW_LAYOUT_QUERY).matches) setRailOpen(false);
     if (session?.id) sessionRevisionsRef.current.set(session.id, session.revision);
     setFollowUps([]); // Suggestions belong to the last live response, not another chat.
     const snapshot = session?.state || {};
@@ -530,7 +535,7 @@ export default function Home() {
             signal: controller.signal,
           });
           if (cancelled) return;
-          applySessionSnapshot(latestPayload.session);
+          applySessionSnapshot(latestPayload.session, Boolean(requestedSession));
         } else {
           resetWorkflowState(initialPersonalContext);
         }
@@ -851,7 +856,7 @@ export default function Home() {
         setSessionStatus(prev => ({ ...prev, loading: true, error: "" }));
         const payload = await getChatSession({ sessionId: target.sessionId, authToken: matrixUserToken, signal });
         if (signal.aborted) return;
-        applySessionSnapshot(payload.session);
+        applySessionSnapshot(payload.session, true);
         setSessionStatus(prev => ({ ...prev, loading: false }));
       }
     } catch (error) {
@@ -1564,7 +1569,7 @@ export default function Home() {
       setRailOpen((open) => {
         if (!narrowLayout || !open) return open;
         try {
-          sessionStorage.setItem(RAIL_STORAGE_KEY, "closed");
+          sessionStorage.setItem(MOBILE_RAIL_STORAGE_KEY, "closed");
         } catch {
           // Ignore storage failures; the rail still closes.
         }
@@ -1628,7 +1633,7 @@ export default function Home() {
           onRetry={retryHistory ? () => requestSessionChange(failedHistoryTarget) : retrySession}
           onRemoveSession={requestRemoveSession}
           onSelectSession={(sessionId) => {
-            if (narrowLayout) persistRail(false);
+            if (narrowLayout) setRailOpen(false);
             handleSelectSession(sessionId);
           }}
         />
