@@ -19,7 +19,8 @@ from openai.types.shared import Reasoning
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
 import research_skills
-from research_tools import ResearchTools, paper_title
+from research_tools import ResearchTools
+from tkg_publications import normalized_words
 
 # Share the existing backend index. Serialize its CPU work rather than creating
 # a new encoder/index for every agent, or blocking FastAPI's event loop.
@@ -419,13 +420,13 @@ def _part_problem(block: AnswerBlock, part: AnswerPart, tools: ResearchTools) ->
         owner = tools.evidence[eid].get("author_id")
         if owner and owner not in block.person_ids and owner != tools.self_id:
             return "evidence does not belong to the referenced people"
-    cited_titles = {" ".join(re.findall(r"[a-z0-9]+", tools.evidence[eid].get("title", "").casefold()))
+    cited_titles = {normalized_words(tools.evidence[eid].get("title", ""))
                     for eid in part.evidence_ids}
-    known_titles = {" ".join(re.findall(r"[a-z0-9]+", record.get("title", "").casefold()))
+    known_titles = {normalized_words(record.get("title", ""))
                     for record in tools.evidence.values() if len(record.get("title", "").split()) >= 5}
     for title in re.findall(r'[“"]([^”"]+)[”"]', part.text):
-        normalized = " ".join(re.findall(r"[a-z0-9]+", title.casefold()))
-        if normalized in known_titles and normalized not in cited_titles:
+        normalized = normalized_words(title)
+        if normalized and normalized in known_titles and normalized not in cited_titles:
             return "named publication is not cited"
     return None
 
@@ -526,7 +527,7 @@ def render_answer(answer: ResearchAnswer, tools: ResearchTools) -> dict:
             if alias:
                 aliases[str(alias).casefold()] = eid
                 aliases[str(alias).rsplit("/", 1)[-1].casefold()] = eid
-    titled = [(eid, " ".join(re.findall(r"[a-z0-9]+", r["title"].casefold())))
+    titled = [(eid, normalized_words(r["title"]))
               for eid, r in tools.evidence.items() if len(r.get("title", "").split()) >= 5]
     card_evidence = {entry.author_id: eid for entry in answer.shortlist for eid in entry.evidence_ids[:1]
                      if tools.evidence.get(eid, {}).get("author_id") == entry.author_id}
@@ -536,8 +537,8 @@ def render_answer(answer: ResearchAnswer, tools: ResearchTools) -> dict:
                    for eid in part.evidence_ids]
             if not any(eid in tools.evidence for eid in ids):
                 # A part that quotes a tool-returned title is grounded in that record.
-                words = " ".join(re.findall(r"[a-z0-9]+", part.text.casefold()))
-                ids += [eid for eid, title in titled if title in words]
+                words = f" {normalized_words(part.text)} "
+                ids += [eid for eid, title in titled if title and f" {title} " in words]
             if block.kind != "research":
                 ids = [eid for eid in ids if eid in tools.evidence]
             if not ids and block.kind in {"research", "general"}:
@@ -594,7 +595,7 @@ def render_answer(answer: ResearchAnswer, tools: ResearchTools) -> dict:
 
     def number(eid: str) -> str:
         # Coauthors hold separate records of one paper; they share one reference number.
-        key = " ".join(re.findall(r"[a-z0-9]+", tools.evidence[eid].get("title", "").casefold())) or eid
+        key = normalized_words(tools.evidence[eid].get("title", "")) or eid
         if key not in citation_numbers:
             citations.append(tools.evidence[eid])
             citation_numbers[key] = len(citations)
@@ -716,36 +717,7 @@ def _fallback_answer(message: str, working_context=None) -> ResearchAnswer:
     return answer
 
 
-def _paper_year(value) -> int:
-    match = re.search(r"\d{4}", str(value or ""))
-    return int(match.group()) if match else 0
-
-
-def _catalog_rows(raw: dict, titles: list[dict]) -> list[dict]:
-    rows = []
-    seen = set()
-    for item in titles or []:
-        title = str(item.get("title") or "").strip()
-        key = title.casefold()
-        if not title or key in seen:
-            continue
-        seen.add(key)
-        year = item.get("year")
-        rows.append({"title": title, "year": str(year) if year else ""})
-    for paper in (raw or {}).get("papers") or []:
-        title = paper_title(paper)
-        key = title.casefold()
-        if not title or title == "Untitled" or key in seen:
-            continue
-        seen.add(key)
-        year = ""
-        if isinstance(paper, dict):
-            year = str(paper.get("PubYear") or paper.get("year") or "")
-        rows.append({"title": title, "year": year})
-    return rows
-
-
-def _signed_in_profile(person: dict, raw: dict, choices, titles: list[dict]) -> dict:
+def _signed_in_profile(person: dict) -> dict:
     # Selection is resolved against the live catalog before this function runs.
     return {"author_id": person["author_id"], "name": person["name"],
             "affiliation": person.get("affiliation", ""),
@@ -915,7 +887,7 @@ async def stream_research_turn(req, services: ResearchTools, model: str) -> Asyn
                 affiliation = next((f['affiliation'] for f in services.publication_filters if services.library.canonical_author(f['author_id'])==person['author_id']),'all')
                 page = await call(services.library.publication_page,person['author_id'],'',0,8,affiliation)
                 person['papers'] = page['papers']
-            profile = _signed_in_profile(person, {}, choices, [])
+            profile = _signed_in_profile(person)
             profile['selected_publications'] = selected_publications
     place = ""
     from_year = None

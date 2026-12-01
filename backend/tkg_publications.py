@@ -18,6 +18,12 @@ GENERIC = set('''university college institute institution school center centre h
     national state of the and for at in'''.split())
 
 
+def normalized_words(value: str) -> str:
+    """Comparable words for live evidence, including Greek letters and accented names."""
+    text = unicodedata.normalize("NFC", str(value or "").casefold())
+    return " ".join(re.findall(r"[^\W_]+", text))
+
+
 def resolve_snapshot(directory: str) -> str:
     """An explicit, relocatable release pointer wins over legacy files in its parent."""
     base = Path(directory).resolve()

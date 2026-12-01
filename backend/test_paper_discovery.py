@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-from paper_library import PaperLibrary
+from paper_library import PaperLibrary, title_key
 from paper_discovery import audience, explore as source_explore, explore_people
 
 def current_affiliations(aid):
@@ -530,6 +530,19 @@ class DiscoveryTests(unittest.TestCase):
         with sqlite3.connect(self.path / 'papers.sqlite') as db:
             db.execute("INSERT INTO papers SELECT 'W1004',title,abstract,year,venue,doi,doi_key,pmid,cited_by,primary_topic,primary_field,title_key FROM papers WHERE work_id='W1001'")
         self.assertIsNone(self.library.by_title('Clinical phenotyping with health records'))
+
+    def test_legacy_title_index_rechecks_scientific_letters(self):
+        alpha, beta = (f'The effect of {letter} on clinical response' for letter in ('α', 'β'))
+        self.assertEqual(title_key(alpha), title_key(beta))
+        with sqlite3.connect(self.path / 'papers.sqlite') as db:
+            db.execute("INSERT INTO papers(work_id, title, title_key, year) VALUES(?,?,?,2025)",
+                       ('W4000', alpha, title_key(alpha)))
+        self.assertIsNone(self.library.by_title(beta))
+        with sqlite3.connect(self.path / 'papers.sqlite') as db:
+            db.execute("INSERT INTO papers(work_id, title, title_key, year) VALUES(?,?,?,2025)",
+                       ('W4001', beta, title_key(beta)))
+        self.assertEqual(self.library.by_title(alpha)['work_id'], 'W4000')
+        self.assertEqual(self.library.by_title(beta)['work_id'], 'W4001')
 
     def test_context_reads_displayed_paper_instead_of_newest_papers(self):
         with sqlite3.connect(self.path / 'papers.sqlite') as db:

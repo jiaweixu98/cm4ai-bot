@@ -8,6 +8,7 @@ import os
 import re
 import time
 from typing import Callable
+from tkg_publications import normalized_words
 from catalog_context import ContextLibrary, is_author_id, is_catalog_author
 from urllib import error as urllib_error
 from urllib import parse as urllib_parse
@@ -38,10 +39,6 @@ def paper_title(paper) -> str:
     if isinstance(paper, str):
         return paper.strip()
     return str(paper.get("Title") or paper.get("title") or "").strip()
-
-
-def _normalize_title(value: str) -> str:
-    return " ".join(re.findall(r"[a-z0-9]+", str(value or "").casefold()))
 
 
 _STOP = set("a an and or of for in on to the with from by at as into via using based study studies "
@@ -367,7 +364,7 @@ class ResearchTools:
         ids = {str(row['author_id']) for row in rows}
         for person in self.people.values():
             if (is_catalog_author(person['author_id']) and person['author_id'] not in ids
-                    and _normalize_title(person.get('name','')) == _normalize_title(name)):
+                    and normalized_words(person.get('name','')) == normalized_words(name)):
                 rows = [*rows, person]
         for row in rows:
             self._remember({**row, "author_id": str(row["author_id"])})
@@ -700,14 +697,14 @@ class ResearchTools:
                     record["url"] = row["doi"]
                 results[eid] = {"status": "ok", "title": record["title"], "abstract": abstract}
                 continue
-            wanted = _normalize_title(record["title"])
+            wanted = normalized_words(record["title"])
             query = " ".join(wanted.split()[:30])
             try:
                 found = self._openalex_get({"filter": f"title.search:{query}", "per-page": 3})
             except ValueError as exc:
                 results[eid] = {"status": "unavailable", "reason": str(exc)}
                 break
-            match = next((w for w in found if _normalize_title(w.get("display_name")) == wanted), None)
+            match = next((w for w in found if normalized_words(w.get("display_name")) == wanted), None)
             abstract = _abstract_text(match.get("abstract_inverted_index")) if match else ""
             if not abstract:
                 results[eid] = {"status": "no_abstract_available", "title": record["title"]}
@@ -740,11 +737,11 @@ class ResearchTools:
                 raise
             works = [self._public(self._library_record(row)) for row in local]
             return {"status": "ok", "works": works, "searched": LIBRARY_SCOPE}
-        seen = {_normalize_title(w["title"]) for w in works}
+        seen = {normalized_words(w["title"]) for w in works}
         for work in external:
             title = str(work.get("display_name") or "").strip()
-            if title and _normalize_title(title) not in seen and len(works) < 8:
-                seen.add(_normalize_title(title))
+            if title and normalized_words(title) not in seen and len(works) < 8:
+                seen.add(normalized_words(title))
                 works.append(self._public(self._work_record(work)))
         return {"status": "ok" if works else "empty", "works": works,
                 "searched": LIBRARY_SCOPE + " and OpenAlex" if strong else "OpenAlex"}
@@ -805,14 +802,14 @@ class ResearchTools:
             return None, "no_external_record"
         short = {c["id"].rsplit("/", 1)[-1]: c for c in candidates}
         for paper in (local or {}).get("papers", [])[:2]:
-            wanted = _normalize_title(paper["title"]).split()[:10]
+            wanted = normalized_words(paper["title"]).split()[:10]
             if len(wanted) < 3:
                 continue
             works = self._openalex_raw("works", {
                 "filter": f"authorships.author.id:{'|'.join(short)},title.search:{' '.join(wanted)}",
                 "per-page": 5}, "id,display_name,authorships").get("results") or []
             for work in works:
-                if _normalize_title(work.get("display_name")).split()[:10] != wanted:
+                if normalized_words(work.get("display_name")).split()[:10] != wanted:
                     continue
                 for authorship in work.get("authorships", []):
                     aid = str(authorship.get("author", {}).get("id", "")).rsplit("/", 1)[-1]
@@ -924,12 +921,12 @@ class ResearchTools:
         match_basis = "identifier"
         if not work:
             title = known["title"] if known else identifier
-            wanted = _normalize_title(title)
+            wanted = normalized_words(title)
             if len(wanted.split()) < 3:
                 return {"status": "not_found", "reason": "Give a fuller title, DOI or OpenAlex ID"}
             found = self._openalex_raw("works", {"filter": f"title.search:{' '.join(wanted.split()[:30])}",
                                                  "per-page": 5}, PAPER_FIELDS).get("results") or []
-            work = next((w for w in found if _normalize_title(w.get("display_name")) == wanted), None)
+            work = next((w for w in found if normalized_words(w.get("display_name")) == wanted), None)
             match_basis = "exact_title"
             if not work and found and not known:
                 work, match_basis = found[0], "closest_title"
@@ -942,7 +939,7 @@ class ResearchTools:
                          text_level="abstract" if record["abstract"] or known.get("abstract") else known["text_level"])
             self.evidence.pop(record["evidence_id"], None)
             record = {**record, **known}
-        title_key = _normalize_title(work.get("display_name"))
+        title_key = normalized_words(work.get("display_name"))
         authors, catalog_people = [], []
         for authorship in (work.get("authorships") or [])[:12]:
             person = authorship.get("author") or {}
@@ -954,7 +951,7 @@ class ResearchTools:
                             "institutions": [i.get("display_name") for i in authorship.get("institutions") or []][:2]})
             for row in self.lookup(name, 3)[:2]:
                 raw = self.details(str(row["author_id"])) or {}
-                if any(_normalize_title(paper_title(p)) == title_key for p in raw.get("papers", [])):
+                if any(normalized_words(paper_title(p)) == title_key for p in raw.get("papers", [])):
                     self._remember({**row, "author_id": str(row["author_id"])})
                     catalog_people.append({"author_id": str(row["author_id"]), "name": row["name"],
                                            "affiliation": row.get("affiliation", ""),
