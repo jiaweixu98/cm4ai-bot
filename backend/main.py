@@ -996,30 +996,33 @@ def _is_bridge2ai_member(author_id: str, nodes: dict) -> bool:
 
 
 def _preview_similar_authors(author_embedding: np.ndarray, top_k: int = 8,
-                             bridge2ai_only: bool = False) -> tuple[np.ndarray, list[dict]]:
+                             bridge2ai_only: bool = False,
+                             excluded: set[str] | None = None) -> tuple[np.ndarray, list[dict]]:
     author_ids, faiss_index = load_embeddings_and_index()
     if faiss_index is None or not author_ids:
         raise HTTPException(status_code=500, detail="Search index not available")
-    depth = max(top_k * 4, 24)
+    depth = max(top_k * 4 + len(excluded or ()), 24)
     core_ids, core_index = load_core_index() if bridge2ai_only else ([], None)
     if core_index is not None and core_ids:
-        retriever = Retriever(core_ids, core_index)
-    else:
-        retriever = Retriever(author_ids, faiss_index)
-        if bridge2ai_only:
-            depth = BRIDGE2AI_ONLY_SEARCH_DEPTH
-    results = retriever.search(author_embedding, depth)
-    best_by_id: dict[str, float] = {}
-    for key, distance in results:
-        base_id = str(key).split("_")[0]
-        numeric_distance = float(distance)
-        if base_id not in best_by_id or numeric_distance < best_by_id[base_id]:
-            best_by_id[base_id] = numeric_distance
-    ranked = sorted(best_by_id.items(), key=lambda item: item[1])
+        author_ids, faiss_index = core_ids, core_index
+    elif bridge2ai_only:
+        depth = BRIDGE2AI_ONLY_SEARCH_DEPTH
+    retriever = Retriever(author_ids, faiss_index)
     nodes = load_author_nodes()
-    if bridge2ai_only:
-        ranked = [item for item in ranked if _is_bridge2ai_member(item[0], nodes)]
-    ranked = ranked[:top_k]
+    while True:
+        best_by_id: dict[str, float] = {}
+        for key, distance in retriever.search(author_embedding, depth):
+            base_id = str(key).split("_")[0]
+            if (excluded and base_id in excluded) or (bridge2ai_only and not _is_bridge2ai_member(base_id, nodes)):
+                continue
+            numeric_distance = float(distance)
+            if base_id not in best_by_id or numeric_distance < best_by_id[base_id]:
+                best_by_id[base_id] = numeric_distance
+        if len(best_by_id) >= top_k or depth >= faiss_index.ntotal:
+            break
+        # Older snapshots can have sparse membership or several vectors per person.
+        depth = min(depth * 2, faiss_index.ntotal)
+    ranked = sorted(best_by_id.items(), key=lambda item: item[1])[:top_k]
     details = []
     for author_id, distance in ranked:
         author_details = _get_author_details(author_id)
@@ -2060,9 +2063,8 @@ async def chat(req: ChatRequest, request: Request):
                     )
                     return [_serialize_search_candidate(author_id, score, nodes)
                             for author_id, score in ranked[:limit]]
-                _, rows = _preview_similar_authors(encoded, limit + len(excluded), True)
-                return [dict(row, retrieval_score=row["score"]) for row in rows
-                        if row["author_id"] not in excluded][:limit]
+                _, rows = _preview_similar_authors(encoded, limit, True, set(excluded))
+                return [dict(row, retrieval_score=row["score"]) for row in rows]
             rows = _retrieve_candidates(query, "unlinked", limit, network_weighting=False,
                                         exclude_collaborators=False, exclude_author_ids=excluded)
             return [_serialize_search_candidate(aid, score, nodes) for aid, score in rows]
@@ -2387,10 +2389,10 @@ def _search_people(req: SearchRequest, outside_only: bool):
     query = _plan_retrieval_query(req.research_plan.fields, req.query) if req.research_plan else req.query
     if req.bridge2ai_only and not outside_only:
         query_embedding = _model_encode(query)
-        _, nearest = _preview_similar_authors(query_embedding, req.top_k, True)
         excluded = {str(author_id) for author_id in req.team_member_ids}
         if _is_linked_author_id(req.aid):
             excluded.add(str(req.aid))
+        _, nearest = _preview_similar_authors(query_embedding, req.top_k, True, excluded)
         results = [
             {
                 "author_id": item["author_id"],
@@ -2401,7 +2403,6 @@ def _search_people(req: SearchRequest, outside_only: bool):
                 "papers": item.get("papers") or [],
             }
             for item in nearest
-            if str(item["author_id"]) not in excluded
         ]
         return {"candidates": _attach_matched_papers(results, query), "total": len(results)}
 

@@ -47,11 +47,16 @@ class SearchRouteConcurrencyTests(unittest.IsolatedAsyncioTestCase):
             "_serialize_search_candidate":lambda aid,score,nodes:dict(self.row),
             "_attach_matched_papers":lambda people,query:people, "_log_matrix_search":Mock(),
             "_model_encode":lambda q:None,
-            "_preview_similar_authors":lambda *args:(None,[dict(self.row,score=.75), dict(self.row,score=.8,author_id="13")]),
+            "np":SimpleNamespace(ndarray=object), "BRIDGE2AI_ONLY_SEARCH_DEPTH":4,
+            "load_embeddings_and_index":lambda:(["42","13"],SimpleNamespace(ntotal=2)),
+            "load_core_index":lambda:(["42","13"],SimpleNamespace(ntotal=2)),
+            "Retriever":lambda ids,index:SimpleNamespace(search=lambda _,depth:list(zip(ids,[1/3,.5]))[:depth]),
+            "_is_bridge2ai_member":lambda aid,nodes:True,
+            "_get_author_details":lambda aid:self.row,
             "_search_worker":asyncio.BoundedSemaphore(1), "_search_waiters":asyncio.BoundedSemaphore(1),
             "_SEARCH_QUEUE_TIMEOUT":.1,
         }
-        names = {"SearchRequest","_search_people","_search_finished","_run_people_search","search","search_outside_network","health"}
+        names = {"SearchRequest","_preview_similar_authors","_search_people","_search_finished","_run_people_search","search","search_outside_network","health"}
         source = ast.parse(Path(__file__).with_name("main.py").read_text())
         definitions = [node for node in source.body if getattr(node,"name","") in names]
         exec(compile(ast.Module(body=definitions,type_ignores=[]), "<deployed search routes>", "exec"), self.space)
@@ -106,6 +111,34 @@ class SearchRouteConcurrencyTests(unittest.IsolatedAsyncioTestCase):
                                  "exclude_author_ids":["13"],"team_member_ids":["13"]})
         mentor = await self.post("search","topic",bridge2ai_only=True,team_member_ids=["13"])
         self.assertEqual(mentor.json(),{"candidates":[self.row],"total":1})
+
+    async def test_core_exclusions_fill_limit_in_eligible_rank_order(self):
+        # Legacy indexes may contain several vectors per author. A membership
+        # change can also leave a nonmember in a nominally core index.
+        ids = ["42", "13", "88", "21_a", "21_b", "34", "55"]
+        index = SimpleNamespace(ntotal=len(ids))
+        self.space.update({
+            "load_embeddings_and_index": lambda: (ids, index),
+            "Retriever": lambda keys, _: SimpleNamespace(
+                search=lambda query, depth: [(key, i / 10) for i, key in enumerate(keys[:depth])]),
+            "_is_bridge2ai_member": lambda aid, _: aid != "88",
+        })
+        for core_index in [(ids, index), ([], None)]:
+            with self.subTest(dedicated_index=bool(core_index[0])):
+                self.space["load_core_index"] = lambda: core_index
+                response = await self.post("search", "topic", aid="42", team_member_ids=["13","13"],
+                                           bridge2ai_only=True, top_k=2)
+                self.assertEqual(response.status_code, 200)
+                payload = response.json()
+                self.assertEqual([row["author_id"] for row in payload["candidates"]], ["21", "34"])
+                self.assertEqual(payload["total"], 2)
+                self.assertAlmostEqual(payload["candidates"][0]["retrieval_score"], 1 / 1.3)
+                self.assertEqual(payload["candidates"][0]["papers"], self.row["papers"])
+                preview = self.space["_preview_similar_authors"](None, 2, True)[1]
+                self.assertEqual([row["author_id"] for row in preview], ["42", "13"])
+                empty = await self.post("search", "topic", aid="42", team_member_ids=["13","21","34","55"],
+                                        bridge2ai_only=True, top_k=2)
+                self.assertEqual(empty.json(), {"candidates": [], "total": 0})
 
     async def test_bounded_wait_fast_overflow_and_cancelled_request(self):
         active = asyncio.create_task(self.post("search","hold"))
