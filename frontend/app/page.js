@@ -136,6 +136,7 @@ export default function Home() {
   const sessionBootstrappedRef = useRef(false);
   const sessionSaveTimerRef = useRef(null);
   const sessionCreateRef = useRef(null);
+  const sessionNavigationRef = useRef(null);
   const sessionWriteQueueRef = useRef(Promise.resolve());
   const sessionRevisionsRef = useRef(new Map());
   const sessionConflictsRef = useRef(new Set());
@@ -756,29 +757,39 @@ export default function Home() {
     addMessage("assistant", "Stopped.", { stopped: true });
   }, [addMessage, candidates.length]);
 
-  const startNewSession = useCallback(async () => {
-    setProfileDefaultsLoading(true);
-    let personalContext;
-    try { personalContext = await loadResearchContext(); }
-    catch { setProfileNotice('Could not load your profile. New chat was not opened; please retry.'); setProfileDefaultsLoading(false); return; }
-    savedFingerprintRef.current = "";
-    baselineSessionRef.current = null;
-    currentSessionIdRef.current = null;
-    setCurrentSessionId(null);
-    resetWorkflowState(personalContext);
-    setProfileDefaultsLoading(false);
-  }, [resetWorkflowState]);
+  useEffect(() => () => sessionNavigationRef.current?.abort(), []);
 
-  const handleNewSession = useCallback(async () => {
-    if (phase === PHASE.GENERATING || phase === PHASE.SEARCHING || phase === PHASE.RERANKING) {
-      setPendingConfirm({ type: "new" });
-      return;
-    }
+  const cancelSessionNavigation = useCallback(() => {
+    if (!sessionNavigationRef.current) return;
+    sessionNavigationRef.current.abort();
+    sessionNavigationRef.current = null;
+    setProfileDefaultsLoading(false);
+    setSessionStatus(prev => ({ ...prev, loading: false }));
+  }, []);
+
+  const beginSessionNavigation = useCallback(() => {
+    cancelSessionNavigation();
+    const controller = new AbortController();
+    sessionNavigationRef.current = controller;
+    return controller;
+  }, [cancelSessionNavigation]);
+
+  const startNewSession = useCallback(async (signal) => {
+    setProfileDefaultsLoading(true);
     try {
-      await persistSessionNow();
-      startNewSession();
-    } catch { /* Keep the unsaved conversation open for retry. */ }
-  }, [persistSessionNow, phase, startNewSession]);
+      const personalContext = await loadResearchContext(signal);
+      if (signal.aborted) return;
+      savedFingerprintRef.current = "";
+      baselineSessionRef.current = null;
+      currentSessionIdRef.current = null;
+      setCurrentSessionId(null);
+      resetWorkflowState(personalContext);
+    } catch {
+      if (!signal.aborted) setProfileNotice('Could not load your profile. New chat was not opened; please retry.');
+    } finally {
+      if (!signal.aborted) setProfileDefaultsLoading(false);
+    }
+  }, [resetWorkflowState]);
 
   const navigateToSession = useCallback((targetIntent, sessionId) => {
     const params = new URLSearchParams(window.location.search);
@@ -790,44 +801,52 @@ export default function Home() {
     window.location.assign(`${window.location.pathname}?${params.toString()}`);
   }, []);
 
-  const handleSelectSession = useCallback(
-    async (sessionId) => {
-      if (!matrixUserToken || !sessionId) return;
-      if (sessionId === currentSessionIdRef.current) return;
-      const selected = sessions.find((item) => item.id === sessionId);
-      const selectedIntent = selected?.intent === "mentor" || selected?.intent === "collaborator" ? selected.intent : null;
-      if (selectedIntent && selectedIntent !== intent) {
-        if (phase === PHASE.GENERATING || phase === PHASE.SEARCHING || phase === PHASE.RERANKING) {
-          setPendingConfirm({ type: "switch", sessionId, sessionIntent: selectedIntent });
-          return;
-        }
-        try {
-          await persistSessionNow();
-          navigateToSession(selectedIntent, sessionId);
-        } catch { /* Keep the current chat open for retry. */ }
-        return;
-      }
-      if (phase === PHASE.GENERATING || phase === PHASE.SEARCHING || phase === PHASE.RERANKING) {
-        setPendingConfirm({ type: "switch", sessionId });
-        return;
-      }
-      try {
-        await persistSessionNow();
-        setSessionStatus((prev) => ({ ...prev, loading: true, error: "" }));
-        const payload = await getChatSession({ sessionId, authToken: matrixUserToken });
+  const changeSession = useCallback(async (target) => {
+    const controller = beginSessionNavigation();
+    const { signal } = controller;
+    try {
+      try { await persistSessionNow(); } catch { return; }
+      if (signal.aborted) return;
+      if (target.type === "new") {
+        await startNewSession(signal);
+      } else if (target.sessionIntent && target.sessionIntent !== intent) {
+        navigateToSession(target.sessionIntent, target.sessionId);
+      } else {
+        setSessionStatus(prev => ({ ...prev, loading: true, error: "" }));
+        const payload = await getChatSession({ sessionId: target.sessionId, authToken: matrixUserToken, signal });
+        if (signal.aborted) return;
         applySessionSnapshot(payload.session);
-        setSessionStatus((prev) => ({ ...prev, loading: false }));
-      } catch (error) {
-        console.error("Failed to load chat session:", error);
-        setSessionStatus((prev) => ({
-          ...prev,
-          loading: false,
-          error: "Could not load that chat.",
-        }));
+        setSessionStatus(prev => ({ ...prev, loading: false }));
       }
-    },
-    [applySessionSnapshot, intent, matrixUserToken, navigateToSession, persistSessionNow, phase, sessions]
-  );
+    } catch (error) {
+      if (signal.aborted) return;
+      console.error("Failed to load chat session:", error);
+      setSessionStatus(prev => ({ ...prev, loading: false, error: "Could not load that chat." }));
+    } finally {
+      if (sessionNavigationRef.current === controller) sessionNavigationRef.current = null;
+    }
+  }, [applySessionSnapshot, beginSessionNavigation, intent, matrixUserToken, navigateToSession, persistSessionNow, startNewSession]);
+
+  const requestSessionChange = useCallback((target) => {
+    if (target.type === "switch" && target.sessionId === currentSessionIdRef.current) {
+      cancelSessionNavigation();
+      setPendingConfirm(null);
+      return;
+    }
+    if (phase === PHASE.GENERATING || phase === PHASE.SEARCHING || phase === PHASE.RERANKING) {
+      cancelSessionNavigation();
+      setPendingConfirm(target);
+      return;
+    }
+    return changeSession(target);
+  }, [cancelSessionNavigation, changeSession, phase]);
+
+  const handleSelectSession = (sessionId) => {
+    if (!matrixUserToken || !sessionId) return;
+    const selected = sessions.find(item => item.id === sessionId);
+    const sessionIntent = selected?.intent === "mentor" || selected?.intent === "collaborator" ? selected.intent : null;
+    return requestSessionChange({ type: "switch", sessionId, sessionIntent });
+  };
 
   const requestRemoveSession = useCallback((sessionId) => {
     if (matrixUserToken && sessionId) setPendingConfirm({type:'remove',sessionId});
@@ -838,6 +857,7 @@ export default function Home() {
     hiddenSessionIdsRef.current.add(sessionId);
     const active = sessionId === currentSessionIdRef.current;
     const snapshot = sessionSnapshotRef.current;
+    const navigation = active ? beginSessionNavigation() : null;
     if (active) {
       if (sessionSaveTimerRef.current) window.clearTimeout(sessionSaveTimerRef.current);
       handleStop();
@@ -851,13 +871,18 @@ export default function Home() {
       }
       await removeChatSession({ sessionId, authToken: matrixUserToken });
       setSessions(prev => prev.filter(session => session.id !== sessionId));
-      if (active) startNewSession();
+      if (navigation?.signal.aborted) return;
+      if (active) await startNewSession(navigation.signal);
+      if (navigation?.signal.aborted) return;
       setSessionStatus(prev => ({ ...prev, loading: false, saving: false }));
     } catch (error) {
       hiddenSessionIdsRef.current.delete(sessionId);
+      if (navigation?.signal.aborted) return;
       setSessionStatus(prev => ({ ...prev, loading: false, saving: false, error: error.message }));
+    } finally {
+      if (navigation && sessionNavigationRef.current === navigation) sessionNavigationRef.current = null;
     }
-  }, [matrixUserToken, handleStop, startNewSession]);
+  }, [beginSessionNavigation, matrixUserToken, handleStop, startNewSession]);
 
   const confirmPending = useCallback(async () => {
     const pending = pendingConfirm;
@@ -865,31 +890,8 @@ export default function Home() {
     if (!pending) return;
     if (pending.type === 'remove') {await handleRemoveSession(pending.sessionId);return;}
     handleStop();
-    try { await persistSessionNow(); } catch { return; }
-    if (pending.type === "new") {
-      startNewSession();
-      return;
-    }
-    if (pending.type === "switch" && pending.sessionId) {
-      if (pending.sessionIntent && pending.sessionIntent !== intent) {
-        navigateToSession(pending.sessionIntent, pending.sessionId);
-        return;
-      }
-      try {
-        setSessionStatus((prev) => ({ ...prev, loading: true, error: "" }));
-        const payload = await getChatSession({ sessionId: pending.sessionId, authToken: matrixUserToken });
-        applySessionSnapshot(payload.session);
-        setSessionStatus((prev) => ({ ...prev, loading: false }));
-      } catch (error) {
-        console.error("Failed to load chat session:", error);
-        setSessionStatus((prev) => ({
-          ...prev,
-          loading: false,
-          error: "Could not load that chat.",
-        }));
-      }
-    }
-  }, [applySessionSnapshot, handleRemoveSession, handleStop, intent, matrixUserToken, navigateToSession, pendingConfirm, persistSessionNow, startNewSession]);
+    await changeSession(pending);
+  }, [changeSession, handleRemoveSession, handleStop, pendingConfirm]);
 
   useEffect(() => {
     if (!sessionBootstrappedRef.current) return;
@@ -1570,7 +1572,7 @@ export default function Home() {
           expanded={railOpen}
           overlay={narrowLayout && railOpen}
           onToggle={() => persistRail(!railOpen)}
-          onNewSession={handleNewSession}
+          onNewSession={() => requestSessionChange({ type: "new" })}
           onRetry={retrySession}
           onRemoveSession={requestRemoveSession}
           onSelectSession={(sessionId) => {
