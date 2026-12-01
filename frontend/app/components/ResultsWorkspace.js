@@ -2,7 +2,6 @@ import CandidateCard from "./CandidateCard";
 import { stageForPhase } from "../lib/matrixUi";
 
 export default function ResultsWorkspace({
-  copy,
   candidates,
   orderedCandidates,
   rerankedMap,
@@ -69,7 +68,6 @@ export default function ResultsWorkspace({
                 ranked={rerankedMap[candidate.author_id]}
                 pending={phase === "explaining" && !rerankedMap[candidate.author_id]}
                 index={index}
-                copy={copy}
                 intent={isCollaboratorSearch ? "collaborator" : "mentor"}
                 currentQuery={currentQuery}
                 teamNames={isCollaboratorSearch ? teamNames : []}
