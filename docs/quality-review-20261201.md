@@ -60,3 +60,13 @@ The common `codex/quality-review-20261201` branch includes the separately retain
 ## Readable starter descriptions
 
 Independent visual review found [46](https://github.com/jiaweixu98/cm4ai-bot/issues/46): the six long prompt previews were clipped to two lines. Branch `codex/readable-starter-descriptions-20261201` gives each workflow a short, complete description and removes text clipping. Clicking still inserts the full personalized, editable prompt. Chrome checks at 390/1366px verify all six descriptions fit, with unset and long research interests, and that personalized content remains in the composer. This changes the card explanation, not the six workflows or prompt generation.
+
+## Coauthor cache provider keys
+
+[47](https://github.com/jiaweixu98/cm4ai-bot/issues/47), branch `codex/explore-cache-provider-keys-20261201`: identical unfiltered coauthor calls no longer retain fresh, unused affiliation callback identities in the cache key. Four request-local callbacks now share one computation/entry. Institution and geographic providers remain isolated for concurrent filtered requests, whose results still are not retained because live affiliations can change independently of publication revisions. Three added tests verify reuse and concurrent provider isolation. The complete backend suite is now **202 tests, all passing**.
+
+The earlier catalog wrapper fix was independently verified with 54 catalog/discovery tests and a deliberately small byte ceiling: tracked cache bytes now match stored entry sizes and eviction stays within the bound. The original snapshot library remains the owner of indexed discovery's mutable caches.
+
+## Independent graph cross-review
+
+Against the modern-framework Graph preview on loopback port 4182 with a development Google identity from 4181, this reviewer independently verified the three map category controls, Google-only research-interest entry, and actual neighborhood discovery. Biomedical Text Mining and Ontologies returned 3,367 researchers across pages; a named result opened real profile/publication content, then closed back to the result list at 390px without overflow or runtime errors. Screenshots confirmed that unchecking dataset nodes removed the dataset markers. The separate default-visibility predicate regression passed for 2025/2026, older and undated researchers plus category/coauthor/neighborhood filters. This is local application behavior, not external OAuth or a production load result.
