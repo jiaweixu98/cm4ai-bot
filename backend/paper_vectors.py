@@ -224,13 +224,15 @@ class PaperVectors:
                     bucket.append(similarity)
         return {author_id: float(sum(values) / len(values)) for author_id, values in best.items()}
 
-    def similar_work(self, author_id: int, library, exclude: set[int], limit: int = SIMILAR_LIMIT) -> list[dict]:
+    def similar_work(self, author_id: int, library, exclude: set[int], limit: int = SIMILAR_LIMIT,
+                     *, work_ids: list[str] | None = None, affiliation: str = 'all') -> list[dict]:
         """People with no shared papers, each with the closest paper pair.
 
         The focal person's own papers and anyone in exclude (themselves, recorded
         coauthors, and anyone they have already written with) are dropped.
         """
-        selected = self._recent_rows(int(author_id), library, SIMILAR_PAPERS)
+        selected = self._recent_rows(int(author_id), library, SIMILAR_PAPERS,
+                                     work_ids=work_ids, affiliation=affiliation)
         if len(selected) == 0:
             return []
         queries = np.ascontiguousarray(self.matrix[selected], dtype=np.float32)
@@ -238,18 +240,25 @@ class PaperVectors:
         focal = int(author_id)
         pairs = []
         seen = set()
+        eligible = {}
         for query_slot, (dist_row, hit_row) in enumerate(zip(distances, indices)):
             query_row = int(selected[query_slot])
             for distance, hit in zip(dist_row, hit_row):
                 hit = int(hit)
                 if hit < 0 or hit == query_row:
                     continue
-                authors = [a for a in self.row_authors[hit] if library.owns(a,self.ids[hit])]
-                if focal in authors:
+                authors = self.row_authors[hit]
+                if focal in authors and library.owns(focal, self.ids[hit]):
                     continue
                 distance = float(distance)
                 for other in authors:
-                    if other in exclude or other == focal or (other, hit) in seen:
+                    if other in exclude or other == focal:
+                        continue
+                    if other not in eligible:
+                        eligible[other] = library.eligible_work_ids(other)
+                    if self.ids[hit] not in eligible[other]:
+                        continue
+                    if (other, hit) in seen:
                         continue
                     seen.add((other, hit))
                     pairs.append((distance, other, hit, query_row))
@@ -290,11 +299,14 @@ class PaperVectors:
                 break
         return people
 
-    def _recent_rows(self, author_id: int, library, cap: int) -> np.ndarray:
+    def _recent_rows(self, author_id: int, library, cap: int, *,
+                     work_ids: list[str] | None = None, affiliation: str = 'all') -> np.ndarray:
         rows = self.by_author.get(author_id)
         if rows is None or len(rows) == 0:
             return np.array([], dtype=np.int32)
-        visible = library.visible_work_ids(author_id)
+        visible = library.eligible_work_ids(author_id, affiliation)
+        if work_ids is not None:
+            visible &= set(work_ids)
         rows = np.asarray([r for r in rows if self.ids[int(r)] in visible], dtype=np.int32)
         if len(rows) <= cap:
             return rows
