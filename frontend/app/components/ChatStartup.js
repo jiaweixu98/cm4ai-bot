@@ -1,4 +1,4 @@
-export default function ChatStartup({ error, onRetry }) {
+export default function ChatStartup({ error, reconnecting, onRetry }) {
   return (
     <main className="chat-startup" aria-busy={!error}>
       <aside className="chat-startup-sidebar" aria-label="Chat history">
@@ -10,7 +10,7 @@ export default function ChatStartup({ error, onRetry }) {
         <header>Ask TalentKG</header>
         <div className="chat-startup-status" role={error ? "alert" : "status"}>
           <h1>{error ? "Your chat isn't ready yet" : "Preparing your chat"}</h1>
-          <p>{error || "Loading your conversations and research context…"}</p>
+          <p>{error || (reconnecting ? "Reconnecting to your conversations…" : "Loading your conversations and research context…")}</p>
           {error && <button type="button" onClick={onRetry}>Retry loading</button>}
         </div>
         <div className="chat-startup-composer">

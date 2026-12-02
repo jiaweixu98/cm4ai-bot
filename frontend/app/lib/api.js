@@ -1,3 +1,4 @@
+import { httpReadError } from "./startupRead.mjs";
 import { matrixApiPath } from "./apiPath.mjs";
 
 // Next proxies application APIs to MATRIX_BACKEND_URL. Browsers never need the
@@ -10,7 +11,7 @@ function withMatrixAuth(headers = {}, authToken) {
 
 export async function fetchAuthor(aid, signal) {
   const res = await fetch(matrixApiPath(`/api/author/${encodeURIComponent(aid)}`), { signal });
-  if (!res.ok) { const error = new Error("Author unavailable"); error.status = res.status; throw error; }
+  if (!res.ok) throw httpReadError("Author unavailable", res.status);
   return res.json();
 }
 
@@ -239,7 +240,7 @@ export async function listChatSessions({ aid, intent, authToken, signal }) {
     headers: withMatrixAuth({}, authToken),
     signal,
   });
-  if (!res.ok) throw new Error("Session list request failed");
+  if (!res.ok) throw httpReadError("Session list request failed", res.status);
   return res.json();
 }
 
@@ -248,7 +249,7 @@ export async function getChatSession({ sessionId, authToken, signal }) {
     headers: withMatrixAuth({}, authToken),
     signal,
   });
-  if (!res.ok) throw new Error("Session fetch failed");
+  if (!res.ok) throw httpReadError("Session fetch failed", res.status);
   return res.json();
 }
 

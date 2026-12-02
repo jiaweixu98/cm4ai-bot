@@ -25,11 +25,11 @@ async function run(browser, {signedIn = false, handoff = true, fresh = true, fai
       const req = route.request(), path = new URL(req.url()).pathname;
       let json = {topics: [], people: []};
       if (path === '/api/author/' + person.author_id) {
-        if (fail === 'person') return route.fulfill({status:503,json:{}});
+        if (fail === 'person') return route.fulfill({status:400,json:{}});
         if (fail === 'missing') return route.fulfill({status:404,json:{}});
         json = person;
       } else if (path === '/api/chat-sessions' && req.method() === 'GET') {
-        if (fail === 'history') return route.fulfill({status:503,json:{}});
+        if (fail === 'history') return route.fulfill({status:400,json:{}});
         json = {sessions:[saved]};
       } else if (path === '/api/chat-sessions/saved' && req.method() === 'GET') {
         detailReads++;
