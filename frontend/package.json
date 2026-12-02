@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "posttest:browser": "node scripts/exit-chat-browser.cjs",
+    "posttest:browser": "node scripts/exit-chat-browser.cjs && node scripts/coauthor-map-name-browser.cjs",
     "prestart": "node scripts/check-built-upstreams.mjs",
     "start": "next start",
     "test": "node --test scripts/*-test.mjs",
