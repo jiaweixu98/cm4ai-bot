@@ -41,7 +41,7 @@ export default function YouCard({ linked, aid, authorInfo, seekerName, choices, 
   const selectionMode = publicationScope === "selected";
   const hasPages = page && (page.offset > 0 || page.total > page.limit);
   const available = page && !loading && !error ? page.total : null;
-  const scopeCount = selectionMode ? (selected.length ? `${selected.length} selected` : "None selected")
+  const scopeCount = selectionMode ? (selected.length ? `${selected.length} selected` : "No profile papers in use")
     : available == null ? "" : `${available} available`;
   const visibleWorks = new Set(page?.papers?.map(paper => paper.work_id));
   const hasOffscreenSelection = selected.some(paper => !visibleWorks.has(paper.work_id));
