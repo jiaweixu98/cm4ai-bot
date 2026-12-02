@@ -395,6 +395,42 @@ class DiscoveryTests(unittest.TestCase):
             db.execute("INSERT INTO excluded_links VALUES('test-v1',1,'W1003')")
         self.assertEqual([p['work_id'] for p in tools.list_author_publications('')['papers']], ['W1001'])
 
+    def test_coauthor_bibliography_compares_reviewed_work_ids_before_paging(self):
+        from research_tools import ResearchTools
+        tools = ResearchTools(lambda *_: [], lambda aid: {'name': f'Person {aid}'}, lambda *_: [],
+                              self_id='1', library=self.library)
+        tools.publication_scope = 'selected'
+        tools.selected_publication_refs = [{'author_id': '1', 'work_id': 'W1001'}]
+        with sqlite3.connect(self.path / 'papers.sqlite') as db:
+            db.execute("INSERT INTO paper_authors VALUES('W1003',2,2,'confirmed')")
+            db.execute("INSERT INTO paper_authors VALUES('W1003',2,3,'confirmed')")
+            db.execute("UPDATE papers SET title='Exact same title' WHERE work_id IN ('W1001','W1003')")
+            for i in range(21):
+                work = f'W{2000+i}'
+                db.execute('INSERT INTO papers(work_id,title,year) VALUES(?,?,?)', (work, 'Another paper', 2021))
+                db.execute("INSERT INTO paper_authors VALUES(?,2,1,'confirmed')", (work,))
+        shared = tools.list_author_publications('2', authorship='shared_with_me')
+        self.assertEqual(shared['total'], 2)
+        self.assertEqual([(p['work_id'], p['catalog_authorship']) for p in shared['papers']],
+                         [('W1001','shared'), ('W1003','shared')])
+        other = tools.list_author_publications('2', authorship='without_me')
+        self.assertEqual((other['total'], len(other['papers']), other['next_offset']), (21, 20, 20))
+        tail = tools.list_author_publications('2', offset=20, authorship='without_me')
+        remaining = [*other['papers'], *tail['papers']]
+        self.assertTrue(all(p['catalog_authorship'] == 'not_recorded_together' for p in remaining))
+        self.assertTrue({p['work_id'] for p in remaining}.isdisjoint({'W1001', 'W1003'}))
+        all_records = tools.list_author_publications('2')
+        self.assertEqual(all_records['total'], 23)
+        self.assertTrue(all_records['authorship_comparison_available'])
+        self.assertEqual(tools.list_author_publications('2', from_year=2025, authorship='without_me')['total'], 0)
+        with patch.object(self.library, 'eligible_work_ids', wraps=self.library.eligible_work_ids) as eligible:
+            actual = self.library.visible_work_ids
+            eligible.side_effect = lambda aid: actual(aid) - ({'W1003'} if aid == '1' else set())
+            self.assertEqual(tools.list_author_publications('2', to_year=2020)['papers'][0]['catalog_authorship'], 'unconfirmed')
+            self.assertEqual(tools.list_author_publications('2', to_year=2020, authorship='without_me')['total'], 0)
+        tools.self_id = '99'
+        self.assertEqual(tools.list_author_publications('2', authorship='without_me')['status'], 'comparison_unavailable')
+
     def test_catalog_bibliography_respects_requested_years_and_publication_affiliation(self):
         from research_tools import ResearchTools
         tools = ResearchTools(lambda *_: [], lambda aid: {'name': f'Person {aid}'},

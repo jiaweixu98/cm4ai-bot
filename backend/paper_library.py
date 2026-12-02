@@ -327,13 +327,16 @@ class PaperLibrary:
         return [row for row in ordered.values() if row is not None]
 
     def publication_page(self, author_id, query='', offset=0, limit=20, affiliation='all', *,
-                         from_year=None, to_year=None):
+                         from_year=None, to_year=None, work_ids=None):
         args = [int(author_id)]
         where = 'pa.author_id=?'
         sql, policy_args, policy = self.publication_condition(author_id,affiliation)
         where += sql; args.extend(policy_args)
         if query:
             where += ' AND p.title LIKE ?'; args.append('%' + query + '%')
+        if work_ids is not None:
+            where += ' AND p.work_id IN (SELECT value FROM json_each(?))'
+            args.append(json.dumps(sorted(work_ids)))
         if from_year is not None:
             where += ' AND p.year >= ?'
             args.append(from_year)
