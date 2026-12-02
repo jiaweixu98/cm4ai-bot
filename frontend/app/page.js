@@ -40,7 +40,7 @@ import ChatStartup from "./components/ChatStartup";
 import CoauthorMapAction from "./components/CoauthorMapAction";
 import FocalAuthorBar from "./components/FocalAuthorBar";
 import HistorySidebar from "./components/HistorySidebar";
-import YouCard from "./components/YouCard";
+import ConversationContextDialog from "./components/ConversationContextDialog";
 import { matrixApiPath } from "./lib/apiPath.mjs";
 import ChatPane from "./components/ChatPane";
 import ResultsWorkspace from "./components/ResultsWorkspace";
@@ -1729,7 +1729,7 @@ export default function Home() {
         <button type="button" className="rail-scrim" aria-label="Close sidebar" onClick={() => persistRail(false)} />
       )}
 
-      <div className={`matrix-stage ${contextOpen && !narrowLayout ? "has-context" : ""}`}>
+      <div className="matrix-stage">
       <FocalAuthorBar
         authorInfo={authorInfo}
         seekerName={seekerName}
@@ -1739,11 +1739,9 @@ export default function Home() {
         showSidebarToggle={narrowLayout && !railOpen}
         onOpenFocal={() => openProfile(aid)}
         onToggleSidebar={() => persistRail(true)}
-        contextOpen={contextOpen}
-        onManageContext={openingSession ? undefined : () => setContextOpen(open => !open)}
       />
 
-      {contextOpen && <YouCard
+      {contextOpen && <ConversationContextDialog
         linked={linked} aid={aid} authorInfo={authorInfo} seekerName={seekerName}
         choices={contextChoices} onChoices={setContextChoices} onOpenProfile={openProfile} people={contextPeople}
         workingContext={workingContext} attachments={attachedPapers} onClose={() => setContextOpen(false)} />}
@@ -1756,6 +1754,10 @@ export default function Home() {
           onRetryStarters={starterSuggestions.retry}
           profileName={linked ? authorInfo?.name || "" : ""}
           linkedResearcher={linked}
+          contextOpen={contextOpen}
+          onManageContext={() => setContextOpen(true)}
+          selectedProfilePaperCount={linked && contextChoices.publicationScope === "selected"
+            ? ownPublicationChoices(contextChoices, aid).selectedPapers.length : null}
           messages={messages}
           phase={phase}
           statusLabel={agentStatus}

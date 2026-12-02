@@ -3535,17 +3535,41 @@ body,
   .you-switch::after { transition: none; }
 }
 
-.conversation-context { position: fixed; right: 0; top: 0; bottom: 0; width: 360px; max-width: 92vw; z-index: 70; background: var(--matrix-bg-elevated); color: var(--matrix-text); border-left: 1px solid var(--matrix-border); overflow-y: auto; }
-.context-panel-head { position: sticky; top: 0; display: flex; align-items: center; justify-content: space-between; padding: 18px 20px; background: inherit; z-index: 1; }
-.context-panel-head h2 { margin: 0; font-size: 15px; font-weight: 600; }
-.conversation-context .you-edit-body { max-height: none; overflow: visible; padding: 4px 20px 24px; display: grid; gap: 24px; }
+.conversation-context {
+  width: min(32rem, calc(100% - 24px));
+  max-height: min(76dvh, 42rem);
+  box-sizing: border-box;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: auto;
+  padding: 0;
+  color: var(--matrix-text);
+  background: var(--matrix-bg-elevated);
+  border: 1px solid var(--matrix-border);
+  border-radius: 16px;
+  box-shadow: 0 18px 70px rgb(22 34 48 / 18%);
+}
+.conversation-context::backdrop { background: rgb(26 36 49 / 24%); }
+.context-panel-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 20px;
+  background: var(--matrix-bg-elevated);
+  border-bottom: 1px solid var(--matrix-border);
+}
+.context-panel-head h2 { margin: 0; }
+.context-panel-head .ghost-btn { display: grid; place-items: center; width: 36px; height: 36px; padding: 0; }
+.conversation-context .you-edit-body { max-height: none; overflow: visible; padding: 18px 20px 24px; display: grid; gap: 22px; }
+.context-scope-help { font-size: .88rem; line-height: 1.5; color: var(--matrix-text-2); }
+.chat-settings-btn { font-size: .82rem; }
+.profile-paper-count { border-radius: 6px; padding: 1px 5px; background: var(--matrix-bg-muted); font-variant-numeric: tabular-nums; }
 .context-picker-label { display: grid; gap: 6px; margin: 10px 0; font-size: 13px; }
 .context-picker-label :is(input,select) { width: 100%; min-width: 0; padding: 8px; font: inherit; color: inherit; background: var(--matrix-bg-elevated); border: 1px solid var(--matrix-border); border-radius: 6px; }
 .context-pagination { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; }
-.context-scrim { display: none; }
-.matrix-stage.has-context { margin-right: 360px; }
-@media (max-width: 960px) { .matrix-stage.has-context { margin-right: 0; } .context-scrim { display: block; position: fixed; inset: 0; z-index: 69; background: #0003; border: 0; } }
-
 /* Account-owned, explicitly selected conversation context. */
 .personal-context { border-top: 1px solid var(--line, #e3e8ed); padding-top: 16px; }
 .personal-context textarea { width: 100%; box-sizing: border-box; resize: vertical; min-height: 66px; padding: 9px 10px; border: 1px solid #d3dce4; border-radius: 8px; background: #fff; color: #203346; font: inherit; line-height: 1.5; }

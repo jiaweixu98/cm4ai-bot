@@ -97,6 +97,36 @@ function fullSession(id) {
     assert.equal(await page.getByText("Older mentor chat", { exact: true }).count(), 1);
     assert.equal(await page.getByText("Earlier team chat", { exact: true }).count(), 1);
 
+    const manage = page.getByRole('button', { name: 'Manage context', exact: true });
+    const panel = page.getByRole('dialog', { name: 'Conversation context' });
+    const composer = page.getByLabel('Describe the research help you need');
+    const actions = page.locator('.chat-action-group');
+    assert.equal(await actions.getByRole('button', {name: 'Manage context'}).count(), 1);
+    assert.equal(await actions.getByRole('button', {name: 'Attach research context files'}).count(), 1);
+    assert.equal(await actions.getByRole('button', {name: 'Add people to this chat'}).count(), 1);
+    await composer.fill('A draft I am still writing');
+    const messageWidth = await page.locator('.chat-messages').evaluate(el => el.clientWidth);
+    await manage.focus();
+    await page.keyboard.press('Enter');
+    await panel.waitFor();
+    assert.ok(await panel.evaluate(el => el.matches(':modal')));
+    assert.equal(await page.locator('.chat-messages').evaluate(el => el.clientWidth), messageWidth);
+    assert.ok(await panel.getByRole('button', {name: 'Close context'}).evaluate(el => el === document.activeElement));
+    for (let index = 0; index < 12; index++) {
+      await page.keyboard.press('Tab');
+      assert.ok(await panel.evaluate(el => document.activeElement === document.body || el.contains(document.activeElement)));
+    }
+    await page.keyboard.press('Escape');
+    await panel.waitFor({state: 'detached'});
+    assert.ok(await manage.evaluate(el => document.activeElement === el));
+    assert.equal(await composer.inputValue(), 'A draft I am still writing');
+    await manage.click();
+    await panel.waitFor();
+    await page.mouse.click(4, 4);
+    await panel.waitFor({state: 'detached'});
+    assert.equal(await composer.inputValue(), 'A draft I am still writing');
+    await composer.fill('');
+
     await page.getByText("Older mentor chat", { exact: true }).click();
     await page.getByText("Existing question", { exact: true }).waitFor();
     await page.waitForTimeout(1_000);
@@ -104,13 +134,14 @@ function fullSession(id) {
 
     const rail = page.getByRole("complementary", { name: "Chat history" });
     assert.equal(await rail.getByText('Context',{exact:true}).count(),0);
-    assert.equal(await page.getByRole('complementary',{name:'Conversation context'}).count(),0);
+    assert.equal(await page.getByRole('dialog',{name:'Conversation context'}).count(),0);
     await page.getByRole('button',{name:'Manage context'}).click();
-    const panel=page.getByRole('complementary',{name:'Conversation context'});
     await panel.getByRole('button',{name:'Avery Researcher',exact:true}).waitFor();
     await panel.getByText('Example University',{exact:true}).waitFor();
-    await panel.getByText('What can Chat use?',{exact:true}).click();
-    await panel.getByText(/Profile topics: Clinical informatics · Data standards/).waitFor();
+    await panel.getByText('Profile topics',{exact:true}).click();
+    await panel.getByText('Clinical informatics · Data standards',{exact:true}).waitFor();
+    assert.match(await panel.getByRole('group', {name:'Profile publications'}).getAttribute('aria-describedby'), /profile-publication-help/);
+    await panel.getByText(/ask to search the catalog for other publications/i).waitFor();
     const allPapers = panel.getByRole('radio',{name:'All matching publications'});
     assert.equal(await allPapers.isChecked(),true,'legacy profile scope includes eligible papers');
     await panel.getByRole('radio',{name:'Only the papers I choose'}).check();
@@ -121,6 +152,8 @@ function fullSession(id) {
     await shot(page,'desktop-context');
     await panel.getByRole('button',{name:'Close context'}).click();
 
+    assert.equal(await manage.getAttribute('aria-describedby'), 'chat-context-count');
+    await page.getByText('1 profile paper selected', {exact:true}).waitFor({state:'attached'});
     await page.locator(".chat-input").fill("Use my profile and focus settings");
     await page.getByRole("button", { name: "Send message", exact: true }).click();
     await page.getByText("I will use that context for this conversation.", { exact: true }).waitFor();
@@ -141,14 +174,14 @@ function fullSession(id) {
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
     await shot(page,'mobile-context');
     await page.keyboard.press('Escape');
-    assert.equal(await panel.count(),0,'Escape closes the context drawer');
+    assert.equal(await panel.count(),0,'Escape closes the context dialog');
     await page.getByRole('button',{name:'Open sidebar'}).click();
     await rail.getByText('Earlier team chat',{exact:true}).waitFor();
     await page.keyboard.press('Escape');
     assert.equal(await rail.count(),0,'Escape closes the mobile history rail');
 
     assert.deepEqual(errors, []);
-    console.log("PASS: owner-wide history, unchanged-open guard, legacy publication scope migration, explicit paper request, changed-chat save, right context and mobile history.");
+    console.log("PASS: owner-wide history, unchanged-open guard, legacy publication scope migration, explicit paper request, changed-chat save, composer dialog accessibility, draft retention and mobile history.");
   } finally {
     await browser.close();
   }

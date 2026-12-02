@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { CHAT_WINDOW } from "../lib/matrixUi";
 import { MAX_CONTEXT_PEOPLE } from "../lib/contextChoices.mjs";
 import { searchPeopleByName } from "../lib/api";
-import { StarterIcon, IconClose, IconPaperclip, IconSend, IconStop, IconTeam } from "./icons";
+import { StarterIcon, IconClose, IconPaperclip, IconContext, IconSend, IconStop, IconTeam } from "./icons";
 import MessageBubble from "./MessageBubble";
 import ChatReadingList from "./ChatReadingList";
 
@@ -16,6 +16,9 @@ export default function ChatPane({
   onRetryStarters,
   profileName = '',
   linkedResearcher = false,
+  contextOpen,
+  onManageContext,
+  selectedProfilePaperCount = null,
   messages,
   phase,
   statusLabel = "",
@@ -392,6 +395,27 @@ export default function ChatPane({
           <IconTeam />
           <span>{selectedPeople.length ? `${selectedPeople.length} ${personNoun(selectedPeople.length)}` : "Add people"}</span>
         </button>
+        <button
+          id="chat-context-trigger"
+          type="button"
+          className="chat-context-btn chat-settings-btn"
+          aria-label="Manage context"
+          aria-describedby={selectedProfilePaperCount == null ? undefined : "chat-context-count"}
+          aria-haspopup="dialog"
+          aria-expanded={contextOpen}
+          aria-controls={contextOpen ? "chat-context-dialog" : undefined}
+          onClick={event => {
+            closePeoplePicker();
+            event.currentTarget.focus({ preventScroll: true });
+            onManageContext();
+          }}
+        >
+          <IconContext /><span>Context</span>
+          {selectedProfilePaperCount != null && <span className="profile-paper-count" aria-hidden="true">{selectedProfilePaperCount}</span>}
+        </button>
+        {selectedProfilePaperCount != null && <span className="sr-only" id="chat-context-count">
+          {selectedProfilePaperCount} profile {selectedProfilePaperCount === 1 ? "paper" : "papers"} selected
+        </span>}
         <input
           ref={fileInputRef}
           type="file"

@@ -56,7 +56,7 @@ try {
   page=await context.newPage();page.setDefaultTimeout(30000);page.on('pageerror',e=>errors.push(e.message));
   await page.goto(base+'/?aid=5106027423&embedded=1&fresh=1',{waitUntil:'networkidle'});
   await page.getByRole('button',{name:'Manage context',exact:true}).click();
-  const panel=page.getByRole('complementary',{name:'Conversation context'});
+  const panel=page.getByRole('dialog',{name:'Conversation context'});
   await panel.getByRole('radio',{name:'Only the papers I choose'}).check();
   await panel.locator('.you-paper-choice').first().waitFor();
   const total=(await (await context.request.get(base+'/api/author/5106027423/publications?limit=20')).json()).total;
@@ -83,8 +83,8 @@ try {
   await panel.getByText(`21–${Math.min(40,total)} of ${total}`,{exact:true}).waitFor();
   await page.unroute('**/api/author/5106027423/publications?*');
   await panel.getByLabel('Search publications',{exact:true}).fill('NoSuchPublicationForConferenceSmoke');
-  await panel.getByText('0–0 of 0',{exact:true}).waitFor();
-  assert(await panel.getByRole('button',{name:'Next',exact:true}).isDisabled());
+  await panel.getByText('No matching publications.',{exact:true}).waitFor();
+  assert.equal(await panel.getByRole('navigation',{name:'Publication pages'}).count(),0);
   console.log('Real publication pagination, cross-page selection, empty results and outage retry passed');
   const topic='Biomedical Text Mining and Ontologies';
   const graphBase='http://127.0.0.1:4173';
