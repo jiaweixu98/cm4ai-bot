@@ -23,6 +23,17 @@ class GeographyTests(unittest.TestCase):
         parts = places.parse(typed)
         return [name for name, row in (('US', US), ('CA', CA), ('DE', DE), ('NL', NL)) if parts and places.match(row, parts)]
 
+    def test_live_lookup_skips_short_budget_without_caching_a_failure(self):
+        import time
+        calls = []
+        places = geography.Geography(live=lambda key: calls.append(key) or {"city": "Boston"})
+        with self.assertRaises(TimeoutError):
+            places.resolve(["012345678"], deadline=time.monotonic() + 0.05)
+        self.assertEqual(calls, [])
+        found, complete = places.resolve(["012345678"])
+        self.assertTrue(complete)
+        self.assertEqual(found["012345678"]["city"], "Boston")
+
     def test_normalisation(self):
         self.assertEqual(normalize('  U.S. '), 'us')
         self.assertEqual(normalize('U.S.A.'), 'usa')

@@ -212,6 +212,8 @@ def explore_people(library, author_id='', topics=(), specialty='', institution='
             raise
         finally:
             db.set_progress_handler(None, 0)
+        if time.monotonic() >= deadline:
+            raise TimeoutError('Map filter exceeded its time budget')
         page(result)  # reject edits that committed during computation
         size = len(json.dumps(result, ensure_ascii=False).encode('utf-8'))
         with library._explore_lock:
@@ -313,7 +315,7 @@ def _compute_explore_people(library, author_id, topics, specialty, institution, 
             ordered = [p for p in ordered if any(_institution_matches(institution, a['institution']) for a in p['institutions'])]
     report = {}
     if geography.strip():
-        ordered, report = _filter_geography(ordered, geography, locations if locations is not None else geo.default())
+        ordered, report = _filter_geography(ordered, geography, locations if locations is not None else geo.default(), deadline)
     for person in ordered:
         if coauthors_only: person['shared_paper_count'] = person['matching_paper_count']
         person.pop('institutions', None)
@@ -343,13 +345,13 @@ def explore(library, author_id, specialty='', institution='', geography='', from
                           locations=locations,affiliation_lookup=affiliation_lookup,work_ids=work_ids,publication_affiliation=publication_affiliation)
 
 
-def _filter_geography(ordered, typed, places):
+def _filter_geography(ordered, typed, places, deadline):
     """Keep people whose current trusted institution (by ROR location) matches the typed place."""
     parts = places.parse(typed)
     if not parts:
         return ordered, {}
     rors = [a['ror_id'] for p in ordered for a in p['institutions'] if a['ror_id']]
-    found, lookups_complete = places.resolve(rors)
+    found, lookups_complete = places.resolve(rors, deadline=deadline)
     kept, checked, unresolved, interpretation = [], 0, 0, {}
     for person in ordered:
         evidence, gap, seen = [], not person['institutions'], set()

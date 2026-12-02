@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import re
+import time
 import unicodedata
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -22,6 +23,7 @@ logger = logging.getLogger(__name__)
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ROR_ID = re.compile(r"0[a-z0-9]{8}")
 LIVE_LOOKUP_LIMIT = 40
+_LIVE_TIMEOUT = 6
 
 # ISO 3166-1 alpha-2 -> alpha-3.
 _ISO3 = dict(pair.split(":") for pair in """
@@ -104,7 +106,7 @@ def _reference_path() -> str | None:
 def _live_lookup(key: str) -> dict | None:
     request = urllib.request.Request(f"https://api.ror.org/v2/organizations/{key}",
                                      headers={"User-Agent": "Bridge2AI-MATRIX/1.2"})
-    with urllib.request.urlopen(request, timeout=6) as response:
+    with urllib.request.urlopen(request, timeout=_LIVE_TIMEOUT) as response:
         record = json.load(response)
     return location_row(record) if record.get("id") == f"https://ror.org/{key}" else None
 
@@ -131,7 +133,7 @@ class Geography:
         logger.info("ROR locations loaded: %s (%d institutions)", version or path, len(data.get("locations") or {}))
         return cls(data.get("locations") or {}, live, version)
 
-    def resolve(self, rors) -> tuple[dict, bool]:
+    def resolve(self, rors, *, deadline=None) -> tuple[dict, bool]:
         """(key -> location row, complete). Unknown ids use at most LIVE_LOOKUP_LIMIT live lookups."""
         found, pending = {}, []
         for ror in dict.fromkeys(rors):
@@ -150,6 +152,9 @@ class Geography:
             complete = len(pending) <= LIVE_LOOKUP_LIMIT
 
             def read(key):
+                # Leave time for the network call. Never cache a lookup we skipped.
+                if deadline is not None and deadline - time.monotonic() < _LIVE_TIMEOUT:
+                    raise TimeoutError("Map filter exceeded its time budget")
                 try:
                     return key, self._live(key)
                 except Exception:
