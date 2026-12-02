@@ -2008,10 +2008,6 @@ a.paper-title:focus-visible {
     margin-left: 0;
   }
 
-  .focal-actions .ghost-btn {
-    min-height: 36px;
-    padding-inline: 9px;
-  }
 
   .workspace.conversation-only .panel-left {
     height: 100%;
@@ -2079,10 +2075,6 @@ a.paper-title:focus-visible {
 
 
 
-  .focal-actions .ghost-btn svg {
-    width: 17px;
-    height: 17px;
-  }
 
   .save-status {
     display: none;
@@ -3566,7 +3558,10 @@ body,
 .conversation-context .you-edit-body { max-height: none; overflow: visible; padding: 18px 20px 24px; display: grid; gap: 22px; }
 .context-scope-help { font-size: .88rem; line-height: 1.5; color: var(--matrix-text-2); }
 .chat-settings-btn { font-size: .82rem; }
-.profile-paper-count { border-radius: 6px; padding: 1px 5px; background: var(--matrix-bg-muted); font-variant-numeric: tabular-nums; }
+.profile-paper-count { white-space: nowrap; border-radius: 6px; padding: 1px 5px; background: var(--matrix-bg-muted); font-variant-numeric: tabular-nums; }
+@media (max-width: 440px) {
+  .chat-settings-btn .profile-paper-count { display: none; }
+}
 .context-picker-label { display: grid; gap: 6px; margin: 10px 0; font-size: 13px; }
 .context-picker-label :is(input,select) { width: 100%; min-width: 0; padding: 8px; font: inherit; color: inherit; background: var(--matrix-bg-elevated); border: 1px solid var(--matrix-border); border-radius: 6px; }
 .context-pagination { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; }
