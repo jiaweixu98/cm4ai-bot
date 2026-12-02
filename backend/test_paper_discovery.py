@@ -526,7 +526,7 @@ class DiscoveryTests(unittest.TestCase):
 
     def test_coauthor_card_keeps_all_three_shared_papers_including_same_title_records(self):
         from research_tools import ResearchTools
-        from research_agent import render_answer
+        from research_agent import ShortlistEntry, render_answer
         with sqlite3.connect(self.path / 'papers.sqlite') as db:
             db.execute("UPDATE papers SET doi='10.1000/original' WHERE work_id='W1001'")
             for work, doi in [('W1004', '10.1000/first'), ('W1005', '10.1000/second')]:
@@ -536,12 +536,26 @@ class DiscoveryTests(unittest.TestCase):
                                [(work, 1), (work, 2)])
         tools = ResearchTools(lambda *_: [], lambda aid: {'name': f'Person {aid}'},
                               lambda *_: [], library=self.library, self_id='1')
-        tools.explore_coauthors('', '', '', '', 2021, None, publication_basis='author_catalog')
+        found = tools.explore_coauthors('', '', '', '', None, None, publication_basis='author_catalog')
         result = render_answer(self._answer('Here are your recorded coauthors.'), tools)
         papers = result['shortlist'][0]['papers']
         self.assertEqual({(p['work_id'], p['url']) for p in papers},
                          {('W1001', 'https://doi.org/10.1000/original'),
                           ('W1004', 'https://doi.org/10.1000/first'), ('W1005', 'https://doi.org/10.1000/second')})
+
+        # An explicit card can cite one of the joint papers for its explanation.
+        # A separate valid paper by that coauthor still does not belong on this card.
+        third = next(p for p in found['people'][0]['papers'] if p['work_id'] == 'W1005')
+        unrelated = tools._remember_paper('2', {'Title': 'Another paper', 'work_id': 'W9000'})
+        for citations in ([third['evidence_id']], [third['evidence_id'], unrelated['evidence_id']]):
+            entry = ShortlistEntry(author_id='2', why='These authors have a recorded joint publication.',
+                                   evidence_ids=citations)
+            explicit = render_answer(self._answer('Recorded coauthors.', shortlist=[entry]), tools)
+            self.assertEqual([c['author_id'] for c in explicit['shortlist']], ['2'])
+            card = explicit['shortlist'][0]
+            self.assertEqual([p['work_id'] for p in card['papers']], ['W1005', 'W1001', 'W1004'])
+            if len(citations) == 1:
+                self.assertEqual(card['why'], entry.why)
 
     def test_prose_only_model_answer_still_publishes_grounded_explore_cards(self):
         from research_tools import ResearchTools
