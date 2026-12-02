@@ -524,6 +524,25 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(new['excluded_source_authors'],[])
         with self.assertRaises(ValueError): explore(self.library,1,from_year=2025,to_year=2024)
 
+    def test_coauthor_card_keeps_all_three_shared_papers_including_same_title_records(self):
+        from research_tools import ResearchTools
+        from research_agent import render_answer
+        with sqlite3.connect(self.path / 'papers.sqlite') as db:
+            db.execute("UPDATE papers SET doi='10.1000/original' WHERE work_id='W1001'")
+            for work, doi in [('W1004', '10.1000/first'), ('W1005', '10.1000/second')]:
+                db.execute('INSERT INTO papers(work_id,title,year,doi) VALUES(?,?,?,?)',
+                           (work, 'Two published versions share this title', 2022, doi))
+                db.executemany("INSERT INTO paper_authors VALUES(?,?,1,'confirmed')",
+                               [(work, 1), (work, 2)])
+        tools = ResearchTools(lambda *_: [], lambda aid: {'name': f'Person {aid}'},
+                              lambda *_: [], library=self.library, self_id='1')
+        tools.explore_coauthors('', '', '', '', 2021, None, publication_basis='author_catalog')
+        result = render_answer(self._answer('Here are your recorded coauthors.'), tools)
+        papers = result['shortlist'][0]['papers']
+        self.assertEqual({(p['work_id'], p['url']) for p in papers},
+                         {('W1001', 'https://doi.org/10.1000/original'),
+                          ('W1004', 'https://doi.org/10.1000/first'), ('W1005', 'https://doi.org/10.1000/second')})
+
     def test_prose_only_model_answer_still_publishes_grounded_explore_cards(self):
         from research_tools import ResearchTools
         from research_agent import ResearchAnswer,AnswerBlock,AnswerPart,render_answer
