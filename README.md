@@ -72,6 +72,15 @@ Local URLs:
 
 The root service launchers use ports 3000 (Next) and 8000 (FastAPI). Keep those ports available for the running services on a shared host and use the development commands above for a separate checkout. To run the service pair on a different backend port, set `MATRIX_BACKEND_PORT` in the environment of both launchers. If `MATRIX_BACKEND_URL` is set for Next it takes precedence. Next compiles API rewrites into its production build. On startup, the app checks the compiled Graph and Chat destinations against the current settings. If either has changed, build with the new settings in a separate release checkout before starting it. For the service defaults, run `MATRIX_BACKEND_PORT=8000 npm run build` in `frontend/`. Set `GRAPH_BACKEND_URL`, `BRIDGE_REPORT_API_URL` and the backend Graph API settings to your Graph instance when using a different port.
 
+For a rolling update behind Nginx, first archive the current and incoming builds with
+`sudo ops/archive-next-assets.sh /path/to/frontend/.next`. Include
+`ops/nginx/matrix-immutable-assets.conf` in the Bridge2AI TLS server block, which
+uses the `tkg_chat_frontend` upstream. Both public static paths then serve previously
+published chunks after a release switch or rollback. Archive each new build before
+changing traffic. Keep archived assets for as long as an open browser or supported
+rollback may still request them.
+
+
 ## Environment
 
 ### `backend/.env`
