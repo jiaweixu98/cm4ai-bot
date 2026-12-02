@@ -9,6 +9,7 @@ import re
 import time
 from typing import Callable
 from tkg_publications import normalized_words
+from context_selection import matching_selection_sample, resolve_references
 from catalog_context import ContextLibrary, is_author_id, is_catalog_author
 from urllib import error as urllib_error
 from urllib import parse as urllib_parse
@@ -217,7 +218,8 @@ class ResearchTools:
         title = paper_title(paper)
         if not title:
             return None
-        eid = "paper:" + hashlib.sha256(f"{author_id}:{title}".encode()).hexdigest()[:20]
+        identity = (paper.get("work_id") or paper.get("OpenAlexWork")) if isinstance(paper, dict) else None
+        eid = "paper:" + hashlib.sha256(f"{author_id}:{identity or title}".encode()).hexdigest()[:20]
         record = self.evidence.get(eid) or {"evidence_id": eid, "author_id": author_id, "title": title,
                                             "source": "local_catalog", "text_level": "title"}
         if isinstance(paper, dict):
@@ -250,7 +252,9 @@ class ResearchTools:
         terms = set(re.findall(r"\w+", question.casefold()))
         papers = [p for p in raw.get("papers", []) if paper_title(p)]
         allowed = None
-        if self.library is not None and hasattr(self.library, 'eligible_work_ids'):
+        if not limit:
+            papers = []
+        elif self.library is not None and hasattr(self.library, 'eligible_work_ids'):
             affiliation = next((f['affiliation'] for f in getattr(self,'publication_filters',[])
                 if author_id == str(self.self_id) and self.library.canonical_author(f['author_id']) == author_id),'all')
             allowed = self.library.eligible_work_ids(author_id,affiliation)
@@ -258,8 +262,9 @@ class ResearchTools:
                 allowed &= {p['work_id'] for p in getattr(self,'selected_publication_refs',[]) if p['author_id'] == author_id}
                 # Explicit choices may be older than the first profile page.
                 # Resolve the selected IDs directly after applying eligibility.
-                papers = [library_paper(p) for work_id in sorted(allowed)
-                          if (p := self.library.work(work_id))]
+                refs = [ref for ref in self.selected_publication_refs if ref['author_id'] == author_id and ref['work_id'] in allowed]
+                sample = matching_selection_sample(refs, question, limit)
+                papers = [library_paper(p) for ref in sample if (p := self.library.work(ref['work_id']))]
             else:
                 papers = [library_paper(p) for p in self.library.publication_page(author_id,limit=24,affiliation=affiliation)['papers'] if p['work_id'] in allowed]
         elif self.library is not None and hasattr(self.library, 'author_works'):
@@ -275,9 +280,11 @@ class ResearchTools:
             if len(records) >= limit:
                 break
             title = paper_title(paper)
-            if not title or title.casefold() in seen:
+            identity = paper.get('work_id') or paper.get('OpenAlexWork') if isinstance(paper, dict) else None
+            key = identity or title.casefold()
+            if not title or key in seen:
                 continue
-            seen.add(title.casefold())
+            seen.add(key)
             record = self._remember_paper(author_id, paper)
             if record:
                 records.append(record)
@@ -316,7 +323,12 @@ class ResearchTools:
         self.result_people = people
         self.result_query = question
         self.candidates_reviewed = len(people)
-        return {**result,'people':people}
+        model_result = {**result, 'people': people}
+        filters = result.get('filters') or {}
+        if filters.get('work_ids') is not None:
+            model_result['filters'] = {key: value for key, value in filters.items() if key != 'work_ids'}
+            model_result['filters']['selected_publication_count'] = len(filters['work_ids'])
+        return model_result
 
     def find_paper_audience(self, identifier: str, title: str, abstract: str) -> dict:
         self._charge('find_paper_audience')
@@ -590,6 +602,14 @@ class ResearchTools:
                 person = self._person(author_id, limit=0)
                 if person:
                     papers = []
+                    allowed = self.library.eligible_work_ids(person['author_id'])
+                    if person['author_id'] == str(self.self_id):
+                        affiliation = next((f['affiliation'] for f in getattr(self, 'publication_filters', [])
+                            if self.library.canonical_author(f['author_id']) == person['author_id']), 'all')
+                        allowed = self.library.eligible_work_ids(person['author_id'], affiliation)
+                        if getattr(self, 'publication_scope', 'eligible') == 'selected':
+                            allowed &= {r['work_id'] for r in getattr(self, 'selected_publication_refs', [])
+                                        if r['author_id'] == person['author_id']}
                     for paper in (supplied.get('papers') or [])[:3]:
                         if isinstance(paper, str):
                             paper = {'title': paper}
@@ -602,31 +622,40 @@ class ResearchTools:
                         })
                         # Saved/browser records identify a paper, but cannot supply its
                         # authorship or abstract. Live corrections still apply here.
-                        if row and row['work_id'] in self.library.eligible_work_ids(person['author_id']):
+                        if row and row['work_id'] in allowed:
                             record = self._remember_paper(person['author_id'], library_paper(row))
                             if record and record not in papers:
                                 papers.append(record)
                     person = {**person, 'papers': [_with_excerpt(p) for p in papers]}
             if person:
                 displayed.append(person)
+        if getattr(self, 'selected_publication_refs', []):
+            self.selected_publication_refs = resolve_references(self.library, self.selected_publication_refs,
+                author_id=profile_id, filters=getattr(self, 'publication_filters', []))
         chosen = self.context_publications()
         profile = self._person(profile_id, limit=0)
+        selected_count = len(getattr(self, 'selected_publication_refs', []))
+        personal_count = selected_count if getattr(self, 'publication_scope', 'eligible') == 'selected' else None
         if profile:
             profile['topics'] = profile.get('research_topics') or []
             profile['papers'] = [p for p in chosen if p['author_id'] == profile['author_id']]
             if self.library is not None and getattr(self,'publication_scope','eligible') == 'eligible':
                 affiliation = next((f['affiliation'] for f in getattr(self,'publication_filters',[])
                     if self.library.canonical_author(f['author_id']) == profile['author_id']),'all')
+                page = self.library.publication_page(profile['author_id'], limit=8, affiliation=affiliation)
+                personal_count = page.get('total')
                 profile['papers'] = [_with_excerpt(self._remember_paper(profile['author_id'],library_paper(p)))
-                    for p in self.library.publication_page(profile['author_id'],limit=8,affiliation=affiliation)['papers']]
+                    for p in page['papers']]
         return {"profile_context": profile, "selected_publications": chosen,
+                "selected_publication_count": selected_count, "personal_publication_count": personal_count,
                 "publication_scope": getattr(self,'publication_scope','eligible'),
                 "selected_people": read(selected_ids), "displayed_people_in_order": displayed}
 
     def context_publications(self):
         if self.library is None: return []
         records = []
-        for row in self.library.selected_publications(getattr(self,'selected_publication_refs',[]),getattr(self,'publication_filters',[])):
+        sample = matching_selection_sample(getattr(self, 'selected_publication_refs', []), getattr(self, 'context_question', ''))
+        for row in self.library.selected_publications(sample, getattr(self, 'publication_filters', [])):
             paper = self._remember_paper(row['author_id'],library_paper(row))
             if paper: records.append(_with_excerpt(paper))
         return records

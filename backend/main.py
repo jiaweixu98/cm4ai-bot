@@ -28,7 +28,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
-from context_selection import revalidate_session, resolve_references
+from context_selection import matching_selection_sample, revalidate_session, resolve_references
 from catalog_context import ContextLibrary, is_author_id, is_catalog_author
 from sse_starlette.sse import EventSourceResponse
 
@@ -145,7 +145,7 @@ class ResearchPlanContext(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     team_author_ids: list[str] = Field(default_factory=list, max_length=25)
-    selected_work_ids: list[str] = Field(default_factory=list, max_length=25)
+    selected_work_ids: list[WorkId] = Field(default_factory=list)
     exclude_recorded_direct_coauthors: bool = False
 
 
@@ -1948,7 +1948,7 @@ class AgentWorkingContext(BaseModel):
     requirements: list[str] = Field(default_factory=list, max_length=8)
 
 
-from context_models import ContextChoices, SelectedPublication, PublicationFilter
+from context_models import WorkId, ContextChoices, SelectedPublication, PublicationFilter
 
 
 class CoauthorFilters(BaseModel):
@@ -2035,12 +2035,19 @@ def _conversation_background(req):
     refs = [p.model_dump() for p in (choices.selected_publications if choices else [])]
     filters = [f.model_dump() for f in (choices.publication_filters if choices else [])]
     library = _context_library()
-    selected = resolve_references(library,refs,[],req.aid,filters)
-    if not refs and (not choices or choices.publication_scope == 'eligible') and library and _is_linked_author_id(req.aid):
+    legacy = choices.paper_titles if choices and choices.paper_scope == 'chosen' else []
+    scope = choices.publication_scope if choices else 'eligible'
+    if choices and 'publication_scope' not in choices.model_fields_set and (refs or legacy):
+        scope = 'selected'
+    selected = resolve_references(library, refs, legacy, req.aid, filters) if scope == 'selected' else []
+    selected_count = len(selected)
+    selected = matching_selection_sample(selected, req.user_input)
+    if scope == 'eligible' and library and _is_linked_author_id(req.aid):
         affiliation = next((f['affiliation'] for f in filters if library.canonical_author(f['author_id']) == library.canonical_author(req.aid)),'all')
         selected = library.publication_page(req.aid,limit=8,affiliation=affiliation)['papers']
     return json.dumps({'name':details.get('name',''), 'affiliation':details.get('affiliation',''),
-                       'topics':details.get('topics') or [], 'papers':selected},ensure_ascii=False)
+                       'topics':details.get('topics') or [], 'papers':selected, 'publication_scope':scope,
+                       'selected_publication_count': selected_count},ensure_ascii=False)
 
 
 @app.post("/api/chat")
@@ -2648,8 +2655,8 @@ async def author_similar_work(aid: str):
 
 class ResolvePublicationsRequest(BaseModel):
     author_id: str = ''
-    references: list[SelectedPublication] = Field(default_factory=list,max_length=8)
-    legacy_titles: list[str] = Field(default_factory=list,max_length=8)
+    references: list[SelectedPublication] = Field(default_factory=list)
+    legacy_titles: list[str] = Field(default_factory=list)
     publication_filters: list[PublicationFilter] = Field(default_factory=list,max_length=25)
 
 
@@ -2687,7 +2694,7 @@ class ExploreRequest(BaseModel):
     coauthors_only: bool = False
     offset: int = Field(default=0,ge=0)
     limit: int = Field(default=500,ge=1,le=1000)
-    work_ids: list[str] | None = Field(default=None,max_length=8)
+    work_ids: list[WorkId] | None = None
     publication_affiliation: str = Field(default='all',max_length=600)
 
 

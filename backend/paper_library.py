@@ -303,18 +303,28 @@ class PaperLibrary:
 
     def selected_publications(self, references, filters=()):
         """Browser references only identify papers; live ownership supplies the evidence."""
-        selected, seen, allowed = [], set(), {}
-        affiliations = {self.canonical_author(str(f['author_id'])):f.get('affiliation','all') for f in filters}
-        for ref in references[:8]:
+        by_author = {}
+        ordered = {}
+        for ref in references:
             aid = self.canonical_author(str(ref.get('author_id') or ''))
             work = work_key(ref.get('work_id'))
-            if not aid.isdigit() or (aid, work) in seen: continue
-            if aid not in allowed:
-                try: allowed[aid] = self.eligible_work_ids(aid,affiliations.get(aid,'all'))
-                except ValueError: allowed[aid] = set()  # A removed institution cannot broaden restored selections.
-            if work in allowed[aid] and (paper := self.work(work)):
-                seen.add((aid, work)); selected.append({'author_id': aid, **paper})
-        return selected
+            if aid.isdigit() and re.fullmatch(r'W\d{4,12}', work) and (aid, work) not in ordered:
+                ordered[aid, work] = None
+                by_author.setdefault(aid, []).append(work)
+
+        affiliations = {self.canonical_author(str(f['author_id'])): f.get('affiliation', 'all') for f in filters}
+        for aid, works in by_author.items():
+            try:
+                condition, args, _ = self.publication_condition(aid, affiliations.get(aid, 'all'))
+            except ValueError:
+                continue  # A removed affiliation must never broaden a restored selection.
+            rows = self._db().execute("""
+                SELECT p.rowid, p.* FROM visible_paper_authors pa JOIN papers p USING(work_id)
+                WHERE pa.author_id=? AND p.work_id IN (SELECT value FROM json_each(?))
+            """ + condition, [int(aid), json.dumps(works), *args])
+            for row in rows:
+                ordered[aid, row['work_id']] = {'author_id': aid, **dict(row)}
+        return [row for row in ordered.values() if row is not None]
 
     def publication_page(self, author_id, query='', offset=0, limit=20, affiliation='all'):
         args = [int(author_id)]
@@ -325,8 +335,11 @@ class PaperLibrary:
             where += ' AND p.title LIKE ?'; args.append('%' + query + '%')
         db = self._db()
         total = db.execute(f'SELECT COUNT(*) FROM visible_paper_authors pa JOIN papers p USING(work_id) WHERE {where}', args).fetchone()[0]
-        papers = [dict(r) for r in db.execute(f'''SELECT p.work_id,p.title,p.year,p.doi,p.pmid FROM visible_paper_authors pa
-            JOIN papers p USING(work_id) WHERE {where} ORDER BY p.year DESC,p.cited_by DESC,p.work_id LIMIT ? OFFSET ?''', [*args,limit,offset])]
+        rows = db.execute(f'''SELECT p.work_id, p.title, p.year, p.doi, p.pmid,
+                COUNT(*) OVER (PARTITION BY trim(p.title) COLLATE NOCASE) > 1 AS has_duplicate_title
+            FROM visible_paper_authors pa JOIN papers p USING(work_id) WHERE {where}
+            ORDER BY p.year DESC,p.cited_by DESC,p.work_id LIMIT ? OFFSET ?''', [*args,limit,offset])
+        papers = [{**dict(row), 'has_duplicate_title': bool(row['title'] and row['has_duplicate_title'])} for row in rows]
         return dict(author_id=str(author_id),papers=papers,total=total,offset=offset,limit=limit,
                     snapshot_version=self.snapshot_version,revision=self.correction_revision(),**policy)
 

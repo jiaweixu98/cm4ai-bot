@@ -1,11 +1,14 @@
 """Validated conversation context, independent of catalog loading and server startup."""
-from typing import Literal
+from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field
+
+
+WorkId = Annotated[str, Field(min_length=1, max_length=100)]
 
 
 class SelectedPublication(BaseModel):
     author_id: str = Field(max_length=20)
-    work_id: str = Field(max_length=100)
+    work_id: WorkId
 
 
 class PublicationFilter(BaseModel):
@@ -31,8 +34,8 @@ class ContextChoices(BaseModel):
     recent_work: bool = False
     recent_years: Literal[0, 5, 10] = 0
     paper_scope: Literal["profile", "papers", "chosen"] = "profile"
-    paper_titles: list[str] = Field(default_factory=list, max_length=8)
-    selected_publications: list[SelectedPublication] = Field(default_factory=list,max_length=8)
+    paper_titles: list[str] = Field(default_factory=list)
+    selected_publications: list[SelectedPublication] = Field(default_factory=list)
     publication_scope: Literal['eligible','selected'] = 'eligible'
     publication_filters: list[PublicationFilter] = Field(default_factory=list,max_length=25)
 
