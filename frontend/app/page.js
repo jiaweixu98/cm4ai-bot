@@ -42,6 +42,7 @@ import YouCard from "./components/YouCard";
 import { matrixApiPath } from "./lib/apiPath.mjs";
 import ChatPane from "./components/ChatPane";
 import ResultsWorkspace from "./components/ResultsWorkspace";
+import ExitChatDialog from "./components/ExitChatDialog";
 import ConfirmPopover from "./components/ConfirmPopover";
 import ReportModal from "./components/ReportModal";
 
@@ -118,6 +119,7 @@ export default function Home() {
   });
   const [queuedFollowUp, setQueuedFollowUp] = useState("");
   const [pendingConfirm, setPendingConfirm] = useState(null);
+  const [exitStage, setExitStage] = useState(null);
 
   const [messages, setMessages] = useState([]);
   const [inputValue, setInputValue] = useState("");
@@ -1341,12 +1343,12 @@ export default function Home() {
   handleSendRef.current = handleSend;
 
   useEffect(() => {
-    if (!queuedFollowUp || readingAttachments || attachmentReadsRef.current.size) return;
+    if (exitStage || !queuedFollowUp || readingAttachments || attachmentReadsRef.current.size) return;
     if (phase === PHASE.GENERATING || phase === PHASE.SEARCHING || phase === PHASE.RERANKING) return;
     const text = queuedFollowUp;
     setQueuedFollowUp("");
     void handleSendRef.current?.(text);
-  }, [phase, queuedFollowUp, readingAttachments]);
+  }, [phase, queuedFollowUp, readingAttachments, exitStage]);
 
   const isLoading = profileDefaultsLoading || phase === PHASE.GENERATING || phase === PHASE.SEARCHING || phase === PHASE.RERANKING;
   const canStop = isLoading && !profileDefaultsLoading;
@@ -1510,23 +1512,49 @@ export default function Home() {
     }
   };
 
-  const returnToGraph = useCallback(async () => {
-    try {
-      await persistSessionNow();
-      postToBridge({ type: BRIDGE_MSG.RETURN_TO_GRAPH });
-    } catch {
-      postToBridge({ type: BRIDGE_MSG.CLOSE_FAILED });
-    }
-  }, [persistSessionNow]);
+  const activeReply = [PHASE.GENERATING, PHASE.SEARCHING, PHASE.RERANKING].includes(phase);
+  const keepChatOpen = () => {
+    setExitStage(null);
+    postToBridge({type: BRIDGE_MSG.CLOSE_STATUS, state: "cancelled"});
+  };
+  const confirmExit = () => {
+    if (activeReply) handleStop();
+    setQueuedFollowUp("");
+    cancelAttachmentReads();
+    setExitStage("saving");
+  };
+
+  // Commit an interrupted turn (including its Stop marker) before taking the
+  // session snapshot. A failed save leaves the original draft available.
+  useEffect(() => {
+    if (exitStage !== "saving") return;
+    let current = true;
+    postToBridge({type: BRIDGE_MSG.CLOSE_STATUS, state: "saving"});
+    persistSessionNow().then(() => {
+      if (current) postToBridge({type: BRIDGE_MSG.RETURN_TO_GRAPH});
+    }).catch(() => {
+      if (!current) return;
+      setExitStage(null);
+      postToBridge({type: BRIDGE_MSG.CLOSE_FAILED});
+    });
+    return () => { current = false; };
+  }, [exitStage, persistSessionNow]);
 
   useEffect(() => {
-    if (!inIframe) return undefined;
-    const onClose = (event) => {
-      if (event.source === window.parent && isBridgeOrigin(event.origin) && event.data?.type === BRIDGE_MSG.REQUEST_CLOSE) void returnToGraph();
+    if (!inIframe) return;
+    const onClose = event => {
+      if (event.source !== window.parent || !isBridgeOrigin(event.origin) || event.data?.type !== BRIDGE_MSG.REQUEST_CLOSE) return;
+      if (exitStage === "saving") return;
+      if (unfinishedDraft || activeReply || attachmentReadsRef.current.size) {
+        postToBridge({type: BRIDGE_MSG.CLOSE_STATUS, state:"review"});
+        setExitStage("review");
+      } else {
+        setExitStage("saving");
+      }
     };
     window.addEventListener("message", onClose);
     return () => window.removeEventListener("message", onClose);
-  }, [inIframe, returnToGraph]);
+  }, [inIframe, unfinishedDraft, activeReply, exitStage]);
 
   const unsavePerson = async (authorId) => {
     if (!inIframe) {
@@ -1745,6 +1773,8 @@ export default function Home() {
       </div>
       </div>
 
+      <ExitChatDialog stage={exitStage} activeReply={activeReply} draft={unfinishedDraft}
+        onKeep={keepChatOpen} onLeave={confirmExit} />
       <ConfirmPopover
         open={Boolean(pendingConfirm)}
         title={pendingConfirm?.type === "remove" ? "Remove this chat?" : pendingConfirm?.type === "switch" ? "Switch sessions?" : "Start a new session?"}
