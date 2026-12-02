@@ -48,6 +48,20 @@ class CapacityTests(unittest.TestCase):
             with self.assertRaises(RuntimeError): discovery.explore_people(self.library,topics=['ocean'])
         self.assertFalse(self.library._explore_pending)
         self.assertEqual(discovery.explore_people(self.library,topics=['ocean'])['total'],2)
+    def test_expired_scan_releases_waiters_and_restores_connection(self):
+        with self.assertRaises(TimeoutError):
+            discovery.explore_people(self.library, topics=['ocean'], deadline=time.monotonic()-1)
+        self.assertFalse(self.library._explore_pending)
+        self.assertFalse(self.library._explore_cache)
+        active = discovery.explore_people(self.library, topics=['ocean'], deadline=time.monotonic()+10)
+        self.assertEqual(active['total'], 2)
+
+    def test_coauthor_discovery_also_has_a_deadline(self):
+        with patch.object(discovery, '_EXPLORE_SECONDS', -1), self.assertRaises(TimeoutError):
+            discovery.explore(self.library, '1')
+        self.assertFalse(self.library._explore_pending)
+        self.assertTrue(discovery.explore(self.library, '1')['people'])
+
     def test_oversized_result_is_served_without_retention(self):
         with patch.object(discovery,'_EXPLORE_CACHE_BYTES',1):
             self.assertEqual(discovery.explore_people(self.library,topics=['ocean'])['total'],2)
