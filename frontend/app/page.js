@@ -17,6 +17,7 @@ import {
 import { loadResearchContext, EMPTY_RESEARCH_CONTEXT, topicContext } from "./lib/researchContext.mjs";
 import { graphExploreFilters } from "./lib/graphExplore.mjs";
 import { conversationFollowUps } from "./lib/conversationFollowUps.mjs";
+import { httpReadError, retryStartupRead, STARTUP_DEADLINE_MS } from "./lib/startupRead.mjs";
 import { bootstrapGraphSession } from "./lib/graphSession.mjs";
 import { starterInput } from "./lib/starterSuggestions.mjs";
 import { useStarterSuggestions } from "./lib/useStarterSuggestions";
@@ -88,6 +89,7 @@ export default function Home() {
   const [searchIntent, setSearchIntent] = useState("collaborator");
   const [embedded, setEmbedded] = useState(false);
   const [uiReady, setUiReady] = useState(false);
+  const [reconnecting, setReconnecting] = useState(false);
   const [startupError, setStartupError] = useState("");
   const [startupAttempt, setStartupAttempt] = useState(0);
   const [authorInfo, setAuthorInfo] = useState(null);
@@ -407,7 +409,13 @@ export default function Home() {
     let cancelled = false;
 
     const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(), 12000);
+    const timeout = window.setTimeout(() => controller.abort(), STARTUP_DEADLINE_MS);
+    const {signal} = controller;
+    const read = task => retryStartupRead(task, signal, () => setReconnecting(true));
+    const graphMounted = /^\/matrix(?:\/|$)/.test(window.location.pathname);
+    let refreshIdentity = false;
+    let usedGraphCookie = false;
+    setReconnecting(false);
     setStartupError("");
     const initialize = async () => {
       // React can replay this effect after URL cleanup. Keep the original entry
@@ -451,11 +459,15 @@ export default function Home() {
         window.history.replaceState({}, "", nextUrl);
       }
 
-      // Graph-mounted standalone tabs use the current cookie, not stale tab storage
-      // or a bookmark's author/name parameters. Embedded handoffs are unchanged.
-      if (!isEmbedded && /^\/matrix(?:\/|$)/.test(window.location.pathname)) {
+      // A handoff may be missing or expired. Recover both the token and its
+      // person from the current graph cookie so accounts cannot be mixed.
+      if (graphMounted && (!isEmbedded || refreshIdentity || (authHandoff && !tokenFromUrl))) {
         window.sessionStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
-        const identity = await bootstrapGraphSession({ signal: controller.signal });
+        usedGraphCookie = true;
+        const identity = await read(() => bootstrapGraphSession({ signal }));
+        if (isEmbedded && !identity.token && (resolvedToken || seekerNameParam || aidParam !== UNLINKED_AID)) {
+          throw httpReadError("Graph sign-in has expired", 401);
+        }
         if (cancelled) return;
         resolvedToken = identity.token;
         aidParam = parseAidParam(identity.authorId);
@@ -471,14 +483,15 @@ export default function Home() {
       setEmbedded(isEmbedded);
       setMatrixUserToken(resolvedToken);
 
-      // Independent reads start together; preserve each request's failure behavior.
-      const personalContextPromise = loadResearchContext(controller.signal).then(profile => ({profile}), () => ({error:true}));
-      const historyPromise = resolvedToken
-        ? listChatSessions({authToken:resolvedToken, signal:controller.signal}).then(payload=>({payload}), error=>({error}))
-        : Promise.resolve(null);
-      const [fetchedAuthor, fetchedGraphPerson] = await Promise.all([
-        aidParam !== UNLINKED_AID ? fetchAuthor(aidParam, controller.signal).catch(error => { if (error.status === 404) return null; throw error; }) : null,
-        graphHandoff && Number.isInteger(graphContextNumber) ? fetchAuthor(graphContextId, controller.signal).catch(error => { if (error.status === 404) return null; throw error; }) : null,
+      const readAuthor = id => read(() => fetchAuthor(id, signal)).catch(error => {
+        if (error.status === 404) return null;
+        throw error;
+      });
+      const [fetchedAuthor, fetchedGraphPerson, initialPersonalContext, historyPayload] = await Promise.all([
+        aidParam !== UNLINKED_AID ? readAuthor(aidParam) : null,
+        graphHandoff && Number.isInteger(graphContextNumber) ? readAuthor(graphContextId) : null,
+        read(() => loadResearchContext(signal)),
+        resolvedToken ? read(() => listChatSessions({ authToken: resolvedToken, signal })) : null,
       ]);
       if (cancelled) return;
       setAuthorInfo(fetchedAuthor);
@@ -506,11 +519,6 @@ export default function Home() {
         setInputValue("");
       };
 
-      let initialPersonalContext = structuredClone(EMPTY_RESEARCH_CONTEXT);
-      const personalResult = await personalContextPromise;
-      if (personalResult.error) throw new Error('Your research context could not be loaded.');
-      else initialPersonalContext = personalResult.profile;
-      if (cancelled) return;
       if (!resolvedToken) {
         if (cancelled) return;
         resetWorkflowState(initialPersonalContext);
@@ -521,55 +529,51 @@ export default function Home() {
         return;
       }
 
-      try {
-        const historyResult = await historyPromise;
-        if (historyResult.error) throw historyResult.error;
-        const historyPayload = historyResult.payload;
-        if (cancelled) return;
-        const mergedSessions = (Array.isArray(historyPayload.sessions) ? historyPayload.sessions : [])
-          .sort((a, b) => new Date(b.last_message_at).getTime() - new Date(a.last_message_at).getTime());
-        setSessions(mergedSessions);
-        let effectiveIntent = nextIntent;
-        const requestedSessionId = graphHandoff ? "" : params.get("session") || "";
-        const requestedSession = requestedSessionId
-          ? mergedSessions.find((item) => item.id === requestedSessionId)
-          : null;
-        if (requestedSession && (requestedSession.intent === "mentor" || requestedSession.intent === "collaborator")) {
-          effectiveIntent = requestedSession.intent;
-        }
-        if (requestedSessionId) {
-          params.delete("session");
-          params.set("intent", effectiveIntent);
-          window.history.replaceState({}, "", `${window.location.pathname}?${params.toString()}`);
-        }
-        setIntent(effectiveIntent);
-        setSearchIntent(effectiveIntent);
-        const restoreTarget = requestedSession
-          || (!freshConversation ? mergedSessions.find((item) => item.intent === effectiveIntent) : null);
-        if (restoreTarget) {
-          const latestPayload = await getChatSession({
-            sessionId: restoreTarget.id,
-            authToken: resolvedToken,
-            signal: controller.signal,
-          });
-          if (cancelled) return;
-          applySessionSnapshot(latestPayload.session, Boolean(requestedSession));
-        } else {
-          resetWorkflowState(initialPersonalContext);
-        }
-        applyGraphHandoff();
-        setSessionStatus({ loading: false, saving: false, error: "" });
-      } catch (error) {
-        throw error;
+      if (!Array.isArray(historyPayload?.sessions)) throw new Error("Invalid chat history");
+      const mergedSessions = historyPayload.sessions.sort((a, b) => new Date(b.last_message_at).getTime() - new Date(a.last_message_at).getTime());
+      setSessions(mergedSessions);
+      let effectiveIntent = nextIntent;
+      const requestedSessionId = graphHandoff ? "" : params.get("session") || "";
+      const requestedSession = requestedSessionId
+        ? mergedSessions.find((item) => item.id === requestedSessionId)
+        : null;
+      if (requestedSession && (requestedSession.intent === "mentor" || requestedSession.intent === "collaborator")) {
+        effectiveIntent = requestedSession.intent;
       }
+      if (requestedSessionId) {
+        params.delete("session");
+        params.set("intent", effectiveIntent);
+        window.history.replaceState({}, "", `${window.location.pathname}?${params.toString()}`);
+      }
+      setIntent(effectiveIntent);
+      setSearchIntent(effectiveIntent);
+      const restoreTarget = requestedSession
+        || (!freshConversation ? mergedSessions.find((item) => item.intent === effectiveIntent) : null);
+      if (restoreTarget) {
+        const latestPayload = await read(() => getChatSession({ sessionId: restoreTarget.id, authToken: resolvedToken, signal }));
+        if (cancelled) return;
+        if (latestPayload?.session?.id !== restoreTarget.id) throw new Error("Invalid saved chat");
+        applySessionSnapshot(latestPayload.session, Boolean(requestedSession));
+      } else {
+        resetWorkflowState(initialPersonalContext);
+      }
+      applyGraphHandoff();
+      setSessionStatus({ loading: false, saving: false, error: "" });
       if (!cancelled) {
         sessionBootstrappedRef.current = true;
         setUiReady(true);
       }
     };
 
-    initialize().catch(() => {
-      if (!cancelled) setStartupError("We couldn't load your chat and research context. Please retry.");
+    initialize().catch(error => {
+      if (error.status !== 401 || !graphMounted || usedGraphCookie || signal.aborted) throw error;
+      refreshIdentity = true;
+      return initialize();
+    }).catch(error => {
+      if (cancelled) return;
+      setStartupError(error.status === 401 || error.status === 403
+        ? "Your sign-in could not be verified. Return to the graph to sign in again, then reopen chat."
+        : "We couldn't load your chat and research context. Please retry.");
     }).finally(() => { window.clearTimeout(timeout); controller.abort(); });
 
     return () => {
@@ -1670,7 +1674,7 @@ export default function Home() {
   }, [narrowLayout, reportSubmitting]);
 
   if (!uiReady) {
-    return <ChatStartup error={startupError} onRetry={() => setStartupAttempt(attempt => attempt + 1)} />;
+    return <ChatStartup reconnecting={reconnecting} error={startupError} onRetry={() => setStartupAttempt(attempt => attempt + 1)} />;
   }
 
   const hasActiveConversation = messages.length > 0 || candidates.length > 0 || phase !== PHASE.IDLE;
