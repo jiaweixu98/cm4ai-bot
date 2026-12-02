@@ -487,7 +487,8 @@ def _shortlist_cards(answer: ResearchAnswer, tools: ResearchTools) -> list[dict]
         return []
     cards, seen = [], set()
     entries = {entry.author_id: entry for entry in answer.shortlist}
-    if not entries and (tools.publication_search or {}).get('kind') == 'explore_coauthors':
+    search_kind = (tools.publication_search or {}).get('kind')
+    if not entries and search_kind == 'explore_coauthors':
         # A valid prose answer must not make the navigable, deterministic result
         # set disappear. Explore has already checked shared papers against the
         # requested filters. Promote's nearest papers can be unrelated, so an
@@ -514,7 +515,18 @@ def _shortlist_cards(answer: ResearchAnswer, tools: ResearchTools) -> list[dict]
         if not cited:
             logger.warning("Withheld shortlist entry: no valid cited evidence")
             continue
-        if (tools.publication_search or {}).get('kind') == 'find_paper_audience':
+        why = entry.why
+        if search_kind == 'explore_coauthors':
+            # The shared-paper query supplies the actual joint works. The model
+            # may choose one for its reason or cite unrelated work from this turn.
+            shared = {p['work_id']: p for p in result_person['papers'] if p.get('work_id')}
+            if not shared:
+                continue
+            preferred = [p.get('work_id') for p in cited if p.get('work_id') in shared]
+            if len(preferred) != len(cited):
+                why = ''
+            cited = [shared[work] for work in dict.fromkeys([*preferred, *shared])]
+        elif search_kind == 'find_paper_audience':
             primary = result_person.get('matched_paper_evidence_id')
             # The tool's representative paper carries the publication diversity.
             # Use it first only when the model has validated and cited that paper.
@@ -524,8 +536,8 @@ def _shortlist_cards(answer: ResearchAnswer, tools: ResearchTools) -> list[dict]
         cards.append({"author_id": entry.author_id, "name": person["name"],
                       "affiliation": person.get("affiliation", ""),
                       "is_bridge2ai_member": bool(person.get("is_bridge2ai_member")),
-                      "why": _neutral(_MODEL_NUMBER.sub("", entry.why).strip())
-                             if entry.why.strip() and not re.fullmatch(r'see supporting publication\.?', entry.why.strip(), re.I)
+                      "why": _neutral(_MODEL_NUMBER.sub("", why).strip())
+                             if why.strip() and not re.fullmatch(r'see supporting publication\.?', why.strip(), re.I)
                              else f'Coauthored “{papers[0]["title"]}”.',
                       "role": str(result_person.get("team_role") or ""),
                       "latest_year": str(person.get("latest_year") or ""),
