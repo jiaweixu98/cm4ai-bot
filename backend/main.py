@@ -29,6 +29,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from conversation_starters import starter_router
+from context_models import WorkId, ContextChoices, SelectedPublication, PublicationFilter
 from context_selection import matching_selection_sample, revalidate_session, resolve_references
 from catalog_context import ContextLibrary, is_author_id, is_catalog_author
 from sse_starlette.sse import EventSourceResponse
@@ -1951,7 +1952,6 @@ class AgentWorkingContext(BaseModel):
     requirements: list[str] = Field(default_factory=list, max_length=8)
 
 
-from context_models import WorkId, ContextChoices, SelectedPublication, PublicationFilter
 
 
 class CoauthorFilters(BaseModel):
