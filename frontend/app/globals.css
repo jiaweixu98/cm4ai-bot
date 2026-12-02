@@ -3609,3 +3609,8 @@ body,
   font-size: 0.85rem;
 }
 .context-publication-scope input { flex: 0 0 auto; margin-top: 3px; }
+
+
+.starter-progress { color: var(--muted, #525b66); font-size: 0.83rem; }
+.starter-progress:not(:empty) { margin: 0 0 0.6rem; }
+.starter-progress button { color: inherit; background: transparent; border: 0; cursor: pointer; font: inherit; text-decoration: underline; }
