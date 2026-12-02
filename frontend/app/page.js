@@ -384,8 +384,8 @@ export default function Home() {
       samePlace: false,
       recentYears: 0,
       version: 3, paperScope: "chosen", publicationScope: restoredChoices.publicationScope || (restoredChoices.selectedPapers?.length ? "selected" : "eligible"), publicationFilters: (restoredChoices.publicationFilters || []).filter(f=>String(f.author_id)===String(session?.focal_author_id || session?.aid || aid)),
-      selectedPapers: ownPublicationChoices(restoredChoices,session?.focal_author_id || session?.aid || aid).selectedPapers.slice(0,8),
-      paperTitles: restoredChoices.paperScope === "chosen" && Array.isArray(restoredChoices.paperTitles) ? restoredChoices.paperTitles.map(String).slice(0,8) : [],
+      selectedPapers: ownPublicationChoices(restoredChoices,session?.focal_author_id || session?.aid || aid).selectedPapers,
+      paperTitles: restoredChoices.paperScope === "chosen" && Array.isArray(restoredChoices.paperTitles) ? restoredChoices.paperTitles.map(String) : [],
     });
     if (snapshot.searchIntent === "mentor" || snapshot.searchIntent === "collaborator") {
       setSearchIntent(snapshot.searchIntent);

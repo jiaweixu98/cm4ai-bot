@@ -2,10 +2,10 @@
 export function graphExploreFilters(search, choices, viewerId) {
   if (!search || search.coauthors_only !== true || !/^\d+$/.test(search.author_id)
       || !Number.isSafeInteger(Number(search.author_id)) || Number(search.author_id) <= 0) return null;
-  const strings = (items, max) => Array.isArray(items) && items.length <= 8
+  const strings = (items, max) => Array.isArray(items)
     && items.every(item => typeof item === "string" && item.trim().length && item.length <= max);
   const shortText = (value, max) => value == null || (typeof value === "string" && value.length <= max);
-  if ((search.topics != null && !strings(search.topics, 200)) ||
+  if ((search.topics != null && (!strings(search.topics, 200) || search.topics.length > 8)) ||
       (search.work_ids != null && !strings(search.work_ids, 600)) ||
       ![undefined, "all", "any"].includes(search.topic_match) ||
       ![search.specialty, search.institution, search.geography].every(value => shortText(value, 200)) ||

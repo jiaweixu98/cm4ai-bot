@@ -3616,3 +3616,16 @@ body,
 .starter-progress { color: var(--muted, #525b66); font-size: 0.83rem; }
 .starter-progress:not(:empty) { margin: 0 0 0.6rem; }
 .starter-progress button { color: inherit; background: transparent; border: 0; cursor: pointer; font: inherit; text-decoration: underline; }
+
+.conversation-context .context-panel-head h2 {font-size:1.13rem;line-height:1.35;}
+.conversation-context .context-section-label,.paper-heading h3 {font-size:.97rem;line-height:1.4;color:var(--matrix-text);font-weight:650;}
+.paper-heading {display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-bottom:8px;}
+.paper-heading h3,.context-papers p {margin:0;}
+.paper-heading [role=status] {font-size:.84rem;color:var(--matrix-text-2);}
+.conversation-context .context-publication-scope label {font-size:.92rem;line-height:1.4;margin:0;padding:8px 0;}
+.conversation-context .you-papers {gap:0;}
+.conversation-context .you-paper-choice {padding:10px 0;gap:10px;border-bottom:1px solid var(--matrix-border);color:var(--matrix-text);font-size:.93rem;line-height:1.45;}
+.conversation-context .you-paper-choice small {font-size:.78rem;line-height:1.45;color:var(--matrix-text-2);}
+.context-explanation {padding-top:12px;border-top:1px solid var(--matrix-border);font-size:.88rem;line-height:1.5;}
+.context-explanation summary,.context-disclosure-list summary {cursor:pointer;color:var(--matrix-text-2);font-weight:550;}
+.context-explanation p {margin:8px 0;}

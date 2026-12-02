@@ -109,13 +109,15 @@ function fullSession(id) {
     const panel=page.getByRole('complementary',{name:'Conversation context'});
     await panel.getByRole('button',{name:'Avery Researcher',exact:true}).waitFor();
     await panel.getByText('Example University',{exact:true}).waitFor();
-    await panel.getByText('Clinical informatics · Data standards',{exact:true}).waitFor();
+    await panel.getByText('What can Chat use?',{exact:true}).click();
+    await panel.getByText(/Profile topics: Clinical informatics · Data standards/).waitFor();
     const allPapers = panel.getByRole('radio',{name:'All matching publications'});
     assert.equal(await allPapers.isChecked(),true,'legacy profile scope includes eligible papers');
+    await panel.getByRole('radio',{name:'Only the papers I choose'}).check();
     await panel.locator('.you-paper-choice').first().waitFor();
     assert.equal(await panel.locator('.you-paper-choice').count(),3);
     await panel.locator('.you-paper-choice input').first().check();
-    await panel.getByText('1/8 selected',{exact:true}).waitFor();
+    await panel.getByText('1 selected',{exact:true}).waitFor();
     await shot(page,'desktop-context');
     await panel.getByRole('button',{name:'Close context'}).click();
 
@@ -135,7 +137,7 @@ function fullSession(id) {
     await page.waitForTimeout(250);
     await page.keyboard.press('Escape');
     await page.getByRole('button',{name:'Manage context'}).click();
-    await panel.getByText('1/8 selected',{exact:true}).waitFor();
+    await panel.getByText('1 selected',{exact:true}).waitFor();
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
     await shot(page,'mobile-context');
     await page.keyboard.press('Escape');

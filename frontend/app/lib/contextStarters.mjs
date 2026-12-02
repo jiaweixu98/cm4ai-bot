@@ -16,7 +16,7 @@ export function contextStarters({ choices = {}, people = [], personIds = [], lin
     .map(topic => String(topic).trim().slice(0, 200)).filter(Boolean) : [];
   const topic = index => topics[index % topics.length] || interests;
   const selectedPeople = people.filter(p => personIds.some(id => String(id) === String(p.authorId))).slice(0, 8);
-  const papers = choices.publicationScope === 'selected' ? (choices.selectedPapers || []).filter(p => p.title).slice(0, 8) : [];
+  const papers = choices.publicationScope === 'selected' ? (choices.selectedPapers || []).filter(p => p.title) : [];
   const hasProfile = linked && choices.publicationScope !== 'selected';
   const researchBasis = papers.length ? 'my selected publications' : hasProfile ? 'my research profile' : '';
   const basis = interests ? 'Based on your interests' : papers.length ? 'With your selected papers'

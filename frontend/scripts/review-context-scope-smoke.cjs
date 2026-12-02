@@ -33,7 +33,7 @@ const papers=Array.from({length:9},(_,i)=>({work_id:`W100${i}`,title:`Fixture pu
       });
       const page=await context.newPage();
       await page.goto(base+'/?fresh=1&aid=42');
-      const open=async()=>{await page.getByRole('button',{name:'Manage context',exact:true}).click();await page.getByRole('checkbox',{name:'Fixture publication 9'}).waitFor();};
+      const open=async()=>{await page.getByRole('button',{name:'Manage context',exact:true}).click();await page.getByRole('radio',{name:'Only the papers I choose'}).waitFor();};
       const send=async()=>{
         await page.getByRole('button',{name:'Close context',exact:true}).click();
         await page.getByLabel('Describe the research help you need').fill('Review my current context');
@@ -46,14 +46,16 @@ const papers=Array.from({length:9},(_,i)=>({work_id:`W100${i}`,title:`Fixture pu
       assert.ok(await page.getByRole('radio',{name:'All matching publications',exact:true}).isChecked());
       assert.equal(await page.locator('.you-note').filter({hasText:'0/8 selected'}).count(),0);
       await page.getByRole('radio',{name:'Only the papers I choose',exact:true}).check();
-      await page.getByText(/0 of 8 papers selected.*None of your profile publications/).waitFor();
+      await page.getByText('None selected',{exact:true}).waitFor();
+      assert.equal(await page.getByRole('navigation',{name:'Publication pages'}).count(),0);
       let choices=await send();
       assert.equal(choices.publication_scope,'selected');assert.deepEqual(choices.selected_publications,[]);
       await open();
-      for(let i=1;i<=8;i++)await page.getByRole('checkbox',{name:`Fixture publication ${i}`}).check();
-      await page.getByText('8 of 8 papers selected.',{exact:false}).waitFor();
-      assert.ok(await page.getByRole('checkbox',{name:'Fixture publication 9'}).isDisabled());
-      for(let i=1;i<=8;i++)await page.getByRole('checkbox',{name:`Fixture publication ${i}`}).uncheck();
+      for(let i=1;i<=9;i++)await page.getByRole('checkbox',{name:`Fixture publication ${i}`}).check();
+      await page.getByText('9 selected',{exact:true}).waitFor();
+      choices=await send(); assert.equal(choices.selected_publications.length,9);
+      await open();
+      for(let i=1;i<=9;i++)await page.getByRole('checkbox',{name:`Fixture publication ${i}`}).uncheck();
       assert.ok(await page.getByRole('radio',{name:'Only the papers I choose',exact:true}).isChecked());
       await page.getByRole('radio',{name:'All matching publications',exact:true}).check();
       choices=await send();
@@ -64,6 +66,7 @@ const papers=Array.from({length:9},(_,i)=>({work_id:`W100${i}`,title:`Fixture pu
       await page.getByRole('button',{name:'Use latest interests'}).click();
       await refreshing;
       await page.getByRole('checkbox',{name:'Use these interests'}).uncheck();
+      await page.getByRole('radio',{name:'Only the papers I choose'}).check();
       await page.getByRole('checkbox',{name:'Fixture publication 1'}).check();
       interestRead.resolve();
       await page.getByText('Updated research interest',{exact:true}).waitFor();

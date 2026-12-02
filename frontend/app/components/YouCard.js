@@ -26,6 +26,14 @@ export default function YouCard({ linked, aid, authorInfo, seekerName, choices, 
   const publicationScope = choices.publicationScope || (selected.length ? "selected" : "eligible");
   const affiliationFilter = publicationFilters.find(f => String(f.author_id) === author)?.affiliation || 'all';
   const selectedKeys = new Set(selected.map(key));
+  const selectionMode = publicationScope === "selected";
+  const hasPages = page && (offset > 0 || page.total > 20);
+  const available = page && !loading && !error ? page.total : null;
+  const scopeCount = selectionMode ? (selected.length ? `${selected.length} selected` : "None selected")
+    : available == null ? "" : `${available} available`;
+  const onlySelected = selectionMode && selected.length > 0;
+  const interests = choices.personalContext?.useInterests === false ? [] : choices.personalContext?.topics || [];
+
   const pickerAuthor = String(page?.author_id || author);
   const authors = linked ? [{authorId:String(aid),name:details?.name || authorInfo?.name || seekerName || "Your profile"}] : [];
   const authorKeys = authors.map(p => String(p.authorId)).join(',');
@@ -97,8 +105,13 @@ export default function YouCard({ linked, aid, authorInfo, seekerName, choices, 
 
   const toggle = paper => {
     const ref = { author_id: pickerAuthor, work_id: paper.work_id, title: paper.title, year: paper.year };
-    const next = selectedKeys.has(key(ref)) ? selected.filter(p => key(p) !== key(ref)) : [...selected, ref].slice(0, 8);
+    const next = selectedKeys.has(key(ref)) ? selected.filter(p => key(p) !== key(ref)) : [...selected, ref];
     onChoices(selectPublications(choices, next));
+  };
+  const useAll = () => {
+    setQuery("");
+    setOffset(0);
+    onChoices(useEligiblePublications(choices));
   };
   return <>
     <button className="context-scrim" type="button" aria-label="Close context panel" onClick={onClose} />
@@ -110,35 +123,51 @@ export default function YouCard({ linked, aid, authorInfo, seekerName, choices, 
             : <p className="you-name">{seekerName}</p>}
           {affiliation(details?.affiliation) && <p className="you-affiliation">{details.affiliation}</p>}
         </section>}
-        {linked && <fieldset className="context-publication-scope">
-          <legend className="context-section-label">Use publications in this chat</legend>
-          <label><input type="radio" name="publication-scope" checked={publicationScope === 'eligible'} onChange={() => onChoices(useEligiblePublications(choices))} />All matching publications</label>
-          <label><input type="radio" name="publication-scope" checked={publicationScope === 'selected'} onChange={() => onChoices(selectPublications(choices, selected))} />Only the papers I choose</label>
-          <p className="you-note" aria-live="polite">{publicationScope === 'selected'
-            ? `${selected.length} of 8 papers selected.${selected.length ? ' Only these papers from your profile are available to this chat.' : ' None of your profile publications will be used until you choose a paper or switch to all matching publications.'}`
-            : 'Publications from your profile matching the affiliation filter are available to this chat. Choose up to 8 papers below to limit the context.'}</p>
-        </fieldset>}
-        {!!selected.length && <section><h3 className="context-section-label">Selected publications</h3>
-          <ul className="you-papers">{selected.map(p => <li className="you-paper-block" key={key(p)}><span className="you-paper-line">{p.title}{p.year && <small>{p.year}</small>}</span><button type="button" className="you-more" aria-label={`Remove ${p.title}`} onClick={() => onChoices(removePublication(choices,p))}>Remove</button></li>)}</ul>
-        </section>}
-        {!!authors.length && <section><h3 className="context-section-label">Your publications</h3>
-
-          <label className="context-picker-label">Affiliation<select aria-label="Publication affiliation filter" disabled={loading} value={affiliationFilter} onChange={e => {setOffset(0);onChoices({...choices,publicationFilters:[...publicationFilters.filter(f => String(f.author_id)!==author),{author_id:author,affiliation:e.target.value}]});}}><option value="all">All publications</option>{(page?.filter_options || []).map(f => <option key={f.group_id} value={f.group_id}>{f.institution}</option>)}</select></label>
-          <label className="context-picker-label">Search publications<input type="search" value={query} onChange={e => { setQuery(e.target.value); setOffset(0); }} /></label>
+        {linked ? <section className="context-papers">
+          <div className="paper-heading"><h3>Publications</h3><span role="status">{scopeCount}</span></div>
+          <fieldset className="context-publication-scope" aria-label="Use publications in this chat">
+            <label><input type="radio" name="publication-scope" checked={!selectionMode} onChange={useAll} />All matching publications</label>
+            <label><input type="radio" name="publication-scope" checked={selectionMode} onChange={() => onChoices(selectPublications(choices, selected))} />Only the papers I choose</label>
+          </fieldset>
+          {((page?.filter_options?.length || 0) > 0 || affiliationFilter !== "all") &&
+            <label className="context-picker-label">Affiliation<select aria-label="Publication affiliation filter" disabled={loading} value={affiliationFilter} onChange={e => {
+              setOffset(0);
+              onChoices({...choices, publicationFilters:[...publicationFilters.filter(f => String(f.author_id) !== author), {author_id:author,affiliation:e.target.value}]});
+            }}><option value="all">All affiliations</option>{(page?.filter_options || []).map(f => <option key={f.group_id} value={f.group_id}>{f.institution}</option>)}</select></label>}
           {loading && <p className="you-note" role="status">Loading publications…</p>}
-          {!loading && !error && page && page.papers.length === 0 && <p className="you-note" role="status">
-            {query.trim() || affiliationFilter !== "all" ? "No publications match these filters." : "This linked profile does not have any publications in the current catalog."}</p>}
-          <ul ref={paperList} className="you-papers" aria-busy={loading}>{!error && page?.papers?.map(p => <li key={p.work_id}><label className="you-paper-choice"><input type="checkbox" checked={selectedKeys.has(`${pickerAuthor}:${p.work_id}`)} disabled={loading || (selected.length >= 8 && !selectedKeys.has(`${pickerAuthor}:${p.work_id}`))} onChange={() => toggle(p)} /><span>{p.title}<small>{[p.year, p.journal].filter(Boolean).join(" · ")}{page.papers.some(other => other.work_id !== p.work_id && other.title === p.title) && p.work_id ? ` · ${p.work_id}` : ""}</small></span></label></li>)}</ul>
-          {publicationScope === "selected" && <p className="you-note">{selected.length}/8 selected</p>}
-          {page && <div className="context-pagination"><button className="you-more" type="button" disabled={loading || !offset} onClick={() => {pageNavigation.current=true;setOffset(Math.max(0, offset - 20));}}>Previous</button><span aria-live="polite">{loading ? "Loading…" : `${page.total ? (page.offset ?? offset) + 1 : 0}–${(page.offset ?? offset) + page.papers.length} of ${page.total}`}</span><button className="you-more" type="button" disabled={loading || Boolean(error) || offset + 20 >= page.total} onClick={() => {pageNavigation.current=true;setOffset(offset + 20);}}>Next</button></div>}
-        </section>}
-        {!linked && <section className="context-profile-info"><h3 className="context-section-label">Personal publications</h3>
-          <p>This account has no linked research profile. You can use interests, people and attachments in this chat. To include your own publications, connect ORCID from your graph account.</p></section>}
+          {selectionMode && <>
+            {(hasPages || query) && <label className="context-picker-label">Search publications<input type="search" value={query} onChange={e => {setQuery(e.target.value); setOffset(0);}} /></label>}
+            {!loading && !error && available === 0 && <p role="status">{query.trim() || affiliationFilter !== "all" ? "No matching publications." : "This profile has no cataloged publications."}</p>}
+            <ul ref={paperList} className="you-papers" aria-label="Choose publications" aria-busy={loading}>
+              {!error && page?.papers?.map(p => <li key={p.work_id}>
+                <label className="you-paper-choice"><input type="checkbox" checked={selectedKeys.has(`${pickerAuthor}:${p.work_id}`)} disabled={loading} onChange={() => toggle(p)} />
+                  <span>{p.title}<small>{[p.year, p.journal].filter(Boolean).join(" · ")}{page.papers.some(other => other.work_id !== p.work_id && other.title === p.title) && (p.doi || p.work_id) ? ` · ${String(p.doi || p.work_id).replace(/^https?:\/\/doi\.org\//i, "")}` : ""}</small></span></label>
+              </li>)}
+            </ul>
+            {hasPages && <nav className="context-pagination" aria-label="Publication pages">
+              <button className="you-more" type="button" disabled={loading || !offset} onClick={() => {pageNavigation.current=true; setOffset(Math.max(0,offset-20));}}>Previous</button>
+              <span>{offset+1}–{offset+page.papers.length} of {page.total}</span>
+              <button className="you-more" type="button" disabled={loading || Boolean(error) || offset+20>=page.total} onClick={() => {pageNavigation.current=true;setOffset(offset+20);}}>Next</button>
+            </nav>}
+            {onlySelected && (hasPages || query) && <details className="context-disclosure-list"><summary>Review selected papers</summary>
+              <ul className="you-papers">{selected.map(p => <li className="you-paper-block" key={key(p)}>{p.title}
+                <button className="you-more" type="button" aria-label={`Remove ${p.title}`} onClick={() => onChoices(removePublication(choices,p))}>Remove</button>
+              </li>)}</ul></details>}
+          </>}
+        </section> : <section className="context-papers"><div className="paper-heading"><h3>Publications</h3></div>
+          <p>No research profile linked.</p></section>}
         <ResearchContextEditor value={choices.personalContext} onChange={patch => onChoices(current => ({ ...current, personalContext: { ...current.personalContext, ...patch } }))} />
-        {!!details?.topics?.length && <section><h3 className="context-section-label">Topics</h3><p className="you-note">{details.topics.join(" · ")}</p></section>}
+
         {!!livePeople.length && <section><h3 className="context-section-label">Selected people</h3><ul className="context-people">{livePeople.map(p => <li key={p.authorId}><button className="you-name" onClick={() => onOpenProfile(p.authorId)}>{p.name}</button>{affiliation(p.affiliation) && <p className="you-affiliation">{p.affiliation}</p>}</li>)}</ul></section>}
         {(workingContext.goal || workingContext.requirements?.length > 0) && <section><h3 className="context-section-label">Current focus</h3><p className="you-note">{workingContext.goal}</p><ul className="context-requirements">{workingContext.requirements?.map((r, i) => <li key={i}>{r}</li>)}</ul></section>}
         {!!attachments.length && <section><h3 className="context-section-label">Pending attachments</h3><ul className="context-requirements">{attachments.map(p => <li key={p.id}>{p.title || p.filename}</li>)}</ul></section>}
+        <details className="context-explanation"><summary>What can Chat use?</summary>
+          <p>{!linked ? "There are no personal publications linked to this account." : !selectionMode ? "I can look for relevant evidence across all matching papers in your profile." : selected.length === 0 ? "I will leave your profile publications out of this chat." : `I can look for evidence in the ${selected.length === 1 ? "one paper" : selected.length + " papers"} you chose.`}
+            {interests.length ? " Your enabled research interests can guide suggestions." : ""}
+            {people.length ? ` You have included ${people.length} ${people.length === 1 ? "person" : "people"} in this chat.` : ""}
+            {attachments.length ? " Your attached documents are available when you send them." : ""}</p>
+          {!!details?.topics?.length && <p>Profile topics: {details.topics.join(" · ")}</p>}
+        </details>
         {profileError && <p role="alert" className="you-note">{profileError} <button className="you-more" type="button" onClick={() => setProfileRetry(value => value + 1)}>Retry profile</button></p>}
         {error && <p role="alert" className="you-note">{error} <button className="you-more" type="button" onClick={() => setRetry(value => value + 1)}>Retry</button></p>}
       </div>

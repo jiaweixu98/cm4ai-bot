@@ -15,10 +15,13 @@ export function starterInput({ aid, linked, choices, people, personIds }) {
   const selected = own.publicationScope === "selected";
   const included = new Set(personIds.map(String));
   const interests = personal.useInterests === false ? [] : clean(topics, 200);
+  const titles = selected ? own.selectedPapers.map(p => p.title).filter(Boolean) : [];
+  const sampleTitles = titles.length <= 8 ? titles : Array.from({length:8}, (_,i) => titles[Math.round(i*(titles.length-1)/7)]);
   const context = {
     interests, people: clean(people.filter(p => included.has(String(p.authorId))).map(p => p.name), 200),
     linked, publication_scope: selected ? "selected" : "eligible",
-    paper_titles: linked && selected ? clean(own.selectedPapers.map(p => p.title), 500) : [],
+    paper_titles: linked ? clean(sampleTitles, 500) : [],
+    ...(linked && selected ? {selected_paper_count: own.selectedPapers.length} : {}),
   };
   // For a linked user without interests, a small sample of eligible titles makes
   // their opening questions specific. An explicit empty selection stays empty.

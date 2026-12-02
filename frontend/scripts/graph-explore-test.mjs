@@ -12,6 +12,8 @@ assert.deepEqual(graphExploreFilters(search,selection(),"42").work_ids,[]);
 assert.deepEqual(graphExploreFilters({...search,work_ids:[]},selection("W1"),"42").work_ids,[]);
 assert.deepEqual(graphExploreFilters({...search,work_ids:["W1","W3"]},selection("W1","W2"),"42").work_ids,["W1"]);
 assert.equal(graphExploreFilters(search,selection(),"99").work_ids,null);
+const ids=Array.from({length:120},(_,i)=>`W${i}`);
+assert.deepEqual(graphExploreFilters({...search,work_ids:ids},selection(...ids),"42").work_ids,ids);
 const choices={publicationFilters:[{author_id:"42",affiliation:"lab-b"}]};
 assert.equal(graphExploreFilters(search,choices,"42").publication_affiliation,"lab-b");
 assert.equal(graphExploreFilters({...search,publication_affiliation:"lab-a"},choices,"42"),null);

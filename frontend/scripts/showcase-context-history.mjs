@@ -30,7 +30,7 @@ try {
  assert.equal(await page.getByRole('complementary',{name:'Conversation context'}).count(),0);
  assert.equal(await rail.getByText('Context',{exact:true}).count(),0);
  const open=async()=>{await page.getByRole('button',{name:'Manage context'}).click();const panel=page.getByRole('complementary',{name:'Conversation context'});await panel.locator('.you-paper-choice').first().waitFor();return panel;};
- let panel=await open();assert.ok(await panel.getByRole('radio',{name:'All matching publications'}).isChecked());
+ let panel=await open();assert.ok(await panel.getByRole('radio',{name:'All matching publications'}).isChecked());await panel.getByRole('radio',{name:'Only the papers I choose'}).check();
  await panel.getByText('Topics',{exact:true}).waitFor();
  const affiliationFilter=panel.getByLabel('Publication affiliation filter');
  const institution=await affiliationFilter.locator('option').nth(1).getAttribute('value');
@@ -39,7 +39,7 @@ try {
  const filteredPaper=panel.locator('.you-paper-choice').filter({hasText:/PAGER/i}).first();
  const filteredResponse=page.waitForResponse(r=>new URL(r.url()).searchParams.get('q')==='PAGER' && r.ok());
  await panel.getByLabel('Search publications').fill('PAGER');await filteredResponse;
- const titleA=await filteredPaper.locator('span').innerText();await filteredPaper.getByRole('checkbox').check();await panel.getByText('1/8 selected',{exact:true}).waitFor();
+ const titleA=await filteredPaper.locator('span').innerText();await filteredPaper.getByRole('checkbox').check();await panel.getByText('1 selected',{exact:true}).waitFor();
  await panel.getByRole('button',{name:'Close context',exact:true}).click();
  async function send(text) {
    await page.getByLabel('Describe the research help you need').fill(text);
@@ -47,19 +47,19 @@ try {
    await page.getByRole('button',{name:'Send message',exact:true}).click();await saved;
  }
  await send('Showcase conversation A');
- await rail.getByRole('button',{name:'New chat',exact:true}).click();panel=await open();assert.ok(await panel.getByRole('radio',{name:'All matching publications'}).isChecked());
+ await rail.getByRole('button',{name:'New chat',exact:true}).click();panel=await open();assert.ok(await panel.getByRole('radio',{name:'All matching publications'}).isChecked());await panel.getByRole('radio',{name:'Only the papers I choose'}).check();
  const titleB=await panel.locator('.you-paper-choice span').first().innerText();assert.notEqual(titleA,titleB);
- await panel.locator('.you-paper-choice input').first().check();await panel.getByText('1/8 selected',{exact:true}).waitFor();
+ await panel.locator('.you-paper-choice input').first().check();await panel.getByText('1 selected',{exact:true}).waitFor();
  await panel.getByRole('button',{name:'Close context',exact:true}).click();await send('Showcase conversation B');
  const records=await sql`SELECT id,state FROM matrix_chat_sessions WHERE owner_orcid=${'account:'+account} OR owner_orcid=${'google:'+subject}`;
  assert.equal(records.length,2);const choices=records.map(r=>r.state.contextChoices.selectedPapers);assert.ok(choices.every(c=>c.length===1));assert.notEqual(choices[0][0].work_id,choices[1][0].work_id);
  assert.ok(records.some(r=>r.state.contextChoices.publicationFilters?.some(f=>f.affiliation===institution)));
  assert.ok(records.every(r=>r.state.contextChoices.publicationScope==='selected'));
- await rail.getByRole('button',{name:/^Showcase conversation A/}).click();panel=await open();await panel.getByText(/PAGER/).first().waitFor();assert.equal(await panel.getByText('1/8 selected',{exact:true}).count(),1);
+ await rail.getByRole('button',{name:/^Showcase conversation A/}).click();panel=await open();await panel.getByText(/PAGER/).first().waitFor();assert.equal(await panel.getByText('1 selected',{exact:true}).count(),1);
  assert.equal(await panel.getByLabel('Publication affiliation filter').inputValue(),institution);
  await page.screenshot({path:'/tmp/showcase-context-desktop.png'});await page.setViewportSize({width:390,height:844});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await page.screenshot({path:'/tmp/showcase-context-mobile.png'});
  await page.keyboard.press('Escape');assert.equal(await page.getByRole('complementary',{name:'Conversation context'}).count(),0);
- await page.reload({waitUntil:'domcontentloaded'});await page.getByRole('button',{name:'Manage context'}).click();await page.getByRole('complementary',{name:'Conversation context'}).getByText('1/8 selected',{exact:true}).waitFor();
+ await page.reload({waitUntil:'domcontentloaded'});await page.getByRole('button',{name:'Manage context'}).click();await page.getByRole('complementary',{name:'Conversation context'}).getByText('1 selected',{exact:true}).waitFor();
  assert.deepEqual(errors,[]);console.log('PASS: right context starts closed, default matching publications, live searchable/paginated picker, two distinct durable selections, restored conversation, mobile fit and Escape. Chat reply stubbed; catalog, selections, auth and history are live.');
 } finally {
  await browser?.close();if(auth) await auth.revokeSession(cookies);if(sql){await sql`DELETE FROM matrix_chat_sessions WHERE owner_orcid=${'account:'+account} OR owner_orcid=${'google:'+subject}`;await sql`DELETE FROM bridge_accounts WHERE id=${account}`;await sql.end({timeout:5});}await server.close();

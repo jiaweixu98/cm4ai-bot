@@ -57,6 +57,7 @@ try {
   await page.goto(base+'/?aid=5106027423&embedded=1&fresh=1',{waitUntil:'networkidle'});
   await page.getByRole('button',{name:'Manage context',exact:true}).click();
   const panel=page.getByRole('complementary',{name:'Conversation context'});
+  await panel.getByRole('radio',{name:'Only the papers I choose'}).check();
   await panel.locator('.you-paper-choice').first().waitFor();
   const total=(await (await context.request.get(base+'/api/author/5106027423/publications?limit=20')).json()).total;
   assert(total>20);
@@ -66,7 +67,7 @@ try {
   await panel.getByRole('button',{name:'Next',exact:true}).click();assert.equal((await nextResponse).status(),200);
   await panel.getByText(`21–${Math.min(40,total)} of ${total}`,{exact:true}).waitFor();
   assert.notEqual(await panel.locator('.you-paper-choice').first().innerText(),firstTitle);
-  await panel.getByText('1/8 selected',{exact:true}).waitFor();
+  await panel.getByText('1 selected',{exact:true}).waitFor();
   await panel.getByRole('button',{name:'Previous',exact:true}).click();
   await panel.getByText(`1–20 of ${total}`,{exact:true}).waitFor();
   assert(await panel.locator('.you-paper-choice input').first().isChecked());

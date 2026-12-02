@@ -4,7 +4,7 @@ export const publicationKey = paper => `${paper.author_id}:${paper.work_id}`;
 // An empty explicit selection must stay empty. Only the dedicated action opts
 // back into all eligible publications; unchecking a paper must not broaden scope.
 export function selectPublications(choices, selectedPapers) {
-  return { ...choices, version: 3, paperScope: 'chosen', publicationScope: 'selected', paperTitles: [], selectedPapers: selectedPapers.slice(0, 8) };
+  return { ...choices, version: 3, paperScope: 'chosen', publicationScope: 'selected', paperTitles: [], selectedPapers: [...new Map(selectedPapers.map(paper => [publicationKey(paper), paper])).values()] };
 }
 
 export function removePublication(choices, paper) {
@@ -26,7 +26,7 @@ export function contextChoicesForRequest(choices, authorId) {
     publication_scope: choices.publicationScope || ((choices.selectedPapers || []).length ? 'selected' : 'eligible'),
     publication_filters: choices.publicationFilters || [],
     paper_titles: [],
-    selected_publications: (choices.selectedPapers || []).slice(0, 8).map(p => ({ author_id: String(p.author_id), work_id: p.work_id })),
+    selected_publications: (choices.selectedPapers || []).map(p => ({ author_id: String(p.author_id), work_id: p.work_id })),
   };
 }
 
