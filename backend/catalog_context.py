@@ -4,7 +4,9 @@ Negative author IDs belong to Graph's curated catalog. Their papers have stable
 Graph row IDs, not OpenAlex work IDs, and do not imply indexed coauthor/vector data.
 """
 import re
+from collections import Counter
 from bridge_metadata import BridgeMetadataUnavailable
+from paper_library import work_key
 
 
 def is_catalog_author(value):
@@ -97,29 +99,33 @@ class ContextLibrary:
             return self.snapshot.publication_page(author_id,query,offset,limit,affiliation)
         _, _, policy = self.publication_condition(author_id,affiliation)
         papers = [p for p in self.author_works(author_id) if query.casefold() in p['title'].casefold()]
-        return dict(author_id=self.canonical_author(author_id),papers=papers[offset:offset+limit],total=len(papers),
+        titles = Counter(p['title'].strip().casefold() for p in papers)
+        page = [{**p, 'has_duplicate_title': titles[p['title'].strip().casefold()] > 1} for p in papers[offset:offset+limit]]
+        return dict(author_id=self.canonical_author(author_id),papers=page,total=len(papers),
                     offset=offset,limit=limit,revision=0,snapshot_version=self.snapshot_version,**policy)
 
     def selected_publications(self, references, filters=()):
-        selected, seen = [], set()
-        affiliations = {self.canonical_author(f['author_id']):f.get('affiliation','all') for f in filters}
-        for ref in references[:8]:
-            aid = self.canonical_author(ref.get('author_id',''))
+        ordered, indexed, curated = {}, [], {}
+        affiliations = {self.canonical_author(f['author_id']): f.get('affiliation', 'all') for f in filters}
+        for ref in references:
+            aid = self.canonical_author(ref.get('author_id', ''))
+            work = str(ref.get('work_id') or '')
             if not is_catalog_author(aid):
-                rows = self.snapshot.selected_publications([ref],filters) if self.snapshot is not None else []
+                work = work_key(work)
+            if (aid, work) in ordered:
+                continue
+            ordered[aid, work] = None
+            if is_catalog_author(aid):
+                if aid not in curated:
+                    curated[aid] = {p['work_id']: p for p in self.author_works(aid)} if affiliations.get(aid, 'all') == 'all' else {}
+                if work in curated[aid]:
+                    ordered[aid, work] = {'author_id': aid, **curated[aid][work]}
             else:
-                try:
-                    allowed = self.eligible_work_ids(aid,affiliations.get(aid,'all'))
-                except ValueError:
-                    allowed = set()
-                work_id = ref.get('work_id')
-                row = self.work(work_id) if work_id in allowed else None
-                rows = [{'author_id':aid,**row}] if row else []
-            for row in rows:
-                key = (row['author_id'],row['work_id'])
-                if key not in seen:
-                    selected.append(row); seen.add(key)
-        return selected
+                indexed.append({'author_id': aid, 'work_id': work})
+        if indexed and self.snapshot is not None:
+            for row in self.snapshot.selected_publications(indexed, filters):
+                ordered[row['author_id'], row['work_id']] = row
+        return [row for row in ordered.values() if row is not None]
 
     def matched_papers(self, author_id, question, limit=2):
         if not is_catalog_author(author_id):

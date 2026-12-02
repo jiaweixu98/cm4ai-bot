@@ -235,13 +235,10 @@ class PaperVectors:
                                      work_ids=work_ids, affiliation=affiliation)
         if len(selected) == 0:
             return []
-        queries = np.ascontiguousarray(self.matrix[selected], dtype=np.float32)
-        distances, indices = self.index.search(queries, min(SIMILAR_NEIGHBORS, self.index.ntotal))
         focal = int(author_id)
         best_pairs = {}
         eligible = {}
-        for query_slot, (dist_row, hit_row) in enumerate(zip(distances, indices)):
-            query_row = int(selected[query_slot])
+        for query_row, dist_row, hit_row in self._nearest_paper_rows(selected):
             for distance, hit in zip(dist_row, hit_row):
                 hit = int(hit)
                 if hit < 0 or hit == query_row:
@@ -300,6 +297,15 @@ class PaperVectors:
                 break
         return people
 
+    def _nearest_paper_rows(self, selected):
+        # An explicit selection can span an entire publication record. Keep the
+        # vector search and its temporary distance matrix bounded per batch.
+        for start in range(0, len(selected), SIMILAR_PAPERS):
+            rows = selected[start:start + SIMILAR_PAPERS]
+            queries = np.ascontiguousarray(self.matrix[rows], dtype=np.float32)
+            distances, indices = self.index.search(queries, min(SIMILAR_NEIGHBORS, self.index.ntotal))
+            yield from zip(map(int, rows), distances, indices)
+
     def _recent_rows(self, author_id: int, library, cap: int, *,
                      work_ids: list[str] | None = None, affiliation: str = 'all') -> np.ndarray:
         rows = self.by_author.get(author_id)
@@ -309,7 +315,7 @@ class PaperVectors:
         if work_ids is not None:
             visible &= set(work_ids)
         rows = np.asarray([r for r in rows if self.ids[int(r)] in visible], dtype=np.int32)
-        if len(rows) <= cap:
+        if work_ids is not None or len(rows) <= cap:
             return rows
         years = _years(library, [self.ids[int(row)] for row in rows])
         order = sorted(rows, key=lambda row: (-(years.get(self.ids[int(row)]) or 0), self.ids[int(row)]))

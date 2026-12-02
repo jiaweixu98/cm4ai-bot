@@ -1,22 +1,42 @@
 """Explicit, live publication references for each conversation."""
+import re
+
 from paper_library import title_key
 from catalog_context import is_author_id
 
 
 def resolve_references(library, references=(), legacy_titles=(), author_id='', filters=()):
     if library is None: return []
-    refs = list(references or [])[:8]
+    refs = list(references or [])
+    if author_id:
+        owner = library.canonical_author(str(author_id))
+        refs = [ref for ref in refs if library.canonical_author(str(ref.get('author_id', ''))) == owner]
     # Only older explicit 'chosen' titles reach this migration. Automatic recent
     # papers never become selections. Ambiguous or hidden titles are discarded.
     if legacy_titles and is_author_id(author_id):
         aid = library.canonical_author(author_id)
-        works = library.author_works(aid)
-        for title in legacy_titles[:8]:
-            matches = [p for p in works if title_key(p['title']) == title_key(title)]
-            if len(matches) == 1: refs.append({'author_id': aid, 'work_id': matches[0]['work_id']})
-    rows = library.selected_publications(refs[:8],filters)
+        by_title = {}
+        for paper in library.author_works(aid):
+            by_title.setdefault(title_key(paper['title']), []).append(paper['work_id'])
+        for title in legacy_titles:
+            matches = by_title.get(title_key(title), [])
+            if len(matches) == 1:
+                refs.append({'author_id': aid, 'work_id': matches[0]})
+    rows = library.selected_publications(refs, filters)
     return [{'author_id': str(p['author_id']), 'work_id': p['work_id'], 'title': p['title'], 'year': p.get('year')}
             for p in rows]
+
+
+def matching_selection_sample(references, question='', limit=8):
+    """Rank all eligible references for a compact model input; stable order breaks ties."""
+    terms = set(re.findall(r'\w+', (question or '').casefold()))
+    if not limit or not terms or len(references) <= limit:
+        return references[:limit]
+    def relevance(ref):
+        words = set(re.findall(r'\w+', str(ref.get('title') or '').casefold()))
+        words.add(str(ref.get('work_id') or '').casefold())
+        return len(words & terms)
+    return sorted(references, key=relevance, reverse=True)[:limit]
 
 
 def revalidate_session(session, library):
