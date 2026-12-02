@@ -1,5 +1,5 @@
 import ResearchContextEditor from "./ResearchContextEditor";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { fetchAuthorDetails } from "../lib/api";
 import { matrixApiPath } from "../lib/apiPath.mjs";
 
@@ -21,6 +21,7 @@ export default function YouCard({ linked, aid, authorInfo, seekerName, choices, 
   const panelHeader = useRef(null);
   const paperList = useRef(null);
   const pageNavigation = useRef(false);
+  const [reviewOpen, setReviewOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [retry, setRetry] = useState(0);
   const selected = (choices.selectedPapers || []).filter(p => linked && String(p.author_id) === String(aid));
@@ -28,6 +29,15 @@ export default function YouCard({ linked, aid, authorInfo, seekerName, choices, 
   const publicationScope = choices.publicationScope || (selected.length ? "selected" : "eligible");
   const affiliationFilter = publicationFilters.find(f => String(f.author_id) === author)?.affiliation || 'all';
   const selectedKeys = new Set(selected.map(key));
+  const duplicateSelectedTitles = useMemo(() => {
+    const seen = new Set(), duplicates = new Set();
+    for (const paper of choices.selectedPapers || []) {
+      if (!linked || String(paper.author_id) !== String(aid)) continue;
+      if (seen.has(paper.title)) duplicates.add(paper.title);
+      seen.add(paper.title);
+    }
+    return duplicates;
+  }, [choices.selectedPapers, aid, linked]);
   const selectionMode = publicationScope === "selected";
   const hasPages = page && (page.offset > 0 || page.total > page.limit);
   const available = page && !loading && !error ? page.total : null;
@@ -162,10 +172,14 @@ export default function YouCard({ linked, aid, authorInfo, seekerName, choices, 
               <span>{page.offset+1}–{page.offset+page.papers.length} of {page.total}</span>
               <button className="you-more" type="button" disabled={loading || Boolean(error) || offset+20>=page.total} onClick={() => {pageNavigation.current=true;setOffset(offset+20);}}>Next</button>
             </nav>}
-            {selectionMode && hasOffscreenSelection && <details className="context-disclosure-list"><summary>Review selected papers</summary>
-              <ul className="you-papers">{selected.map(p => <li className="you-paper-block" key={key(p)}>{p.title}
-                <button className="you-more" type="button" aria-label={`Remove ${p.title}`} onClick={() => onChoices(removePublication(choices,p))}>Remove</button>
-              </li>)}</ul></details>}
+            {selectionMode && hasOffscreenSelection && <details className="context-disclosure-list" onToggle={e => setReviewOpen(e.currentTarget.open)}><summary>Review selected papers</summary>
+              {reviewOpen && <ul className="you-papers">{selected.map(p => {
+                const identifier = duplicateSelectedTitles.has(p.title) ? String(p.work_id) : "";
+                return <li className="you-paper-block" key={key(p)}><span>{p.title}
+                  {identifier && <small>{[p.year, identifier].filter(Boolean).join(" · ")}</small>}</span>
+                  <button className="you-more" type="button" aria-label={`Remove ${[p.title, identifier].filter(Boolean).join(", ")}`} onClick={() => onChoices(removePublication(choices,p))}>Remove</button>
+                </li>;
+              })}</ul>}</details>}
           </>}
         </section> : <section className="context-papers"><div className="paper-heading"><h3>Publications</h3></div>
           <p>No research profile linked.</p></section>}
