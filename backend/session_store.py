@@ -15,6 +15,8 @@ from psycopg.types.json import Jsonb
 
 _SESSION_STORE_LOCK = threading.Lock()
 _SESSION_STORE_READY = False
+# This tool-generated query was also stored as the title of older coauthor chats.
+_COAUTHOR_QUERY_TITLE = "recorded coauthors matching the publication filters"
 
 
 def _get_database_url() -> str:
@@ -150,7 +152,7 @@ def _truncate(value: str, max_len: int) -> str:
 
 def _derive_session_title(messages: list[dict[str, Any]], state: dict[str, Any], focal_author_name: str) -> str:
     query = str((state or {}).get("currentQuery") or "").strip()
-    if query:
+    if query and query != _COAUTHOR_QUERY_TITLE:
         return _truncate(query, 72)
 
     for message in messages:
@@ -160,6 +162,8 @@ def _derive_session_title(messages: list[dict[str, Any]], state: dict[str, Any],
         if content:
             return _truncate(content, 48)
 
+    if query == _COAUTHOR_QUERY_TITLE:
+        return "Coauthor search"
     if focal_author_name:
         return _truncate(f"Draft session for {focal_author_name}", 72)
 
@@ -177,6 +181,10 @@ def _last_message_preview(messages: list[dict[str, Any]]) -> str:
 def _serialize_session_row(row: dict[str, Any], include_full: bool = False) -> dict[str, Any]:
     state_value = row.get("state")
     state_intent = str(state_value.get("intent") or "") if isinstance(state_value, dict) else ""
+    title = row["title"]
+    if title == _COAUTHOR_QUERY_TITLE:
+        messages = row.get("messages") or [row.get("opening_message") or {}]
+        title = _derive_session_title(messages, {"currentQuery": title}, "")
     session = {
         "id": str(row["id"]),
         "revision": int(row.get("revision", 1)),
@@ -184,7 +192,7 @@ def _serialize_session_row(row: dict[str, Any], include_full: bool = False) -> d
         "owner_name": row["owner_name"],
         "focal_author_id": row["focal_author_id"],
         "focal_author_name": row["focal_author_name"],
-        "title": row["title"],
+        "title": title,
         "intent": str(row.get("intent") or state_intent or ""),
         "last_message_preview": row["last_message_preview"],
         "created_at": row["created_at"],
@@ -226,6 +234,9 @@ def list_chat_sessions(
                     focal_author_id,
                     focal_author_name,
                     title,
+                    CASE WHEN title = %s THEN jsonb_path_query_first(
+                        messages, '$[*] ? (@.role == "user" && @.content like_regex "[^[:space:]]")'
+                    ) END AS opening_message,
                     COALESCE(state->>'intent', '') AS intent,
                     last_message_preview,
                     created_at,
@@ -237,7 +248,7 @@ def list_chat_sessions(
                 ORDER BY last_message_at DESC, created_at DESC
                 LIMIT %s
                 """,
-                tuple(params),
+                (_COAUTHOR_QUERY_TITLE, *params),
             )
             rows = cur.fetchall()
     return [_serialize_session_row(row) for row in rows]

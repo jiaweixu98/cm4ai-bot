@@ -80,8 +80,22 @@ class SessionStoreQueryTests(unittest.TestCase):
         self.assertIn("owner_orcid = %s", query)
         self.assertIn("jsonb_array_length(messages) > 0", query)
         self.assertNotIn("focal_author_id = %s", query)
-        self.assertEqual(connection.cursor_instance.params, ("0000-0001", 100))
+        self.assertEqual(connection.cursor_instance.params, (session_store._COAUTHOR_QUERY_TITLE, "0000-0001", 100))
         self.assertEqual([session["id"] for session in sessions], [session_row()["id"]])
+
+    def test_coauthor_search_keeps_the_opening_question_in_saved_and_legacy_titles(self):
+        row = session_row()
+        opening = {"role": "user", "content": "Check my recent papers"}
+        row.update(title=session_store._COAUTHOR_QUERY_TITLE,
+                   messages=[{"role": "assistant", "content": "Welcome"}, opening],
+                   state={"currentQuery": session_store._COAUTHOR_QUERY_TITLE})
+        self.assertEqual(session_store._derive_session_title(row["messages"], row["state"], "Zac"), opening["content"])
+        self.assertEqual(session_store._serialize_session_row(row, include_full=True)["title"], opening["content"])
+        del row["messages"]
+        row["opening_message"] = opening
+        self.assertEqual(session_store._serialize_session_row(row)["title"], opening["content"])
+        row["title"] = "Demo: Papers and coauthors"
+        self.assertEqual(session_store._serialize_session_row(row)["title"], row["title"])
 
     def test_tokens_without_account_still_validate(self):
         secret = "test-matrix-secret"
