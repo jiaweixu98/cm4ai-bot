@@ -647,7 +647,7 @@ def render_answer(answer: ResearchAnswer, tools: ResearchTools) -> dict:
         # An empty query has no paper to cite. A model may label its result summary
         # as a research claim; publish the checked query outcome instead of a
         # generic error or an unrelated focal-person profile.
-        text = ('No recorded coauthors have papers on that topic.'
+        text = ('No recorded coauthors matched these filters.'
                 if empty_search.get('kind') == 'explore_coauthors'
                 else 'No potential audience members were found for this paper.')
         nearby = empty_search.get('nearby_topics') or []

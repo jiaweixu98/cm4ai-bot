@@ -674,7 +674,7 @@ class DiscoveryTests(unittest.TestCase):
         tools.explore_coauthors('1', '', '', '', 2035, 2040)
         answer = self._answer('No shared publications were returned for this date range.', 'research', ['1'])
         rendered = render_answer(answer, tools)
-        self.assertEqual(rendered['reply'], 'No recorded coauthors have papers on that topic.')
+        self.assertEqual(rendered['reply'], 'No recorded coauthors matched these filters.')
         self.assertNotIn('shortlist', rendered)
         self.assertEqual(rendered['citations'], [])
         self.assertEqual(rendered['result_update'], 'replace')
