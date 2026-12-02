@@ -12,6 +12,8 @@ function personNoun(count) {
 
 export default function ChatPane({
   starters,
+  starterStatus,
+  onRetryStarters,
   profileName = '',
   linkedResearcher = false,
   messages,
@@ -476,6 +478,10 @@ export default function ChatPane({
             {attachmentControls}
             <p className="starter-heading">Suggested for this chat</p>
             {starters[0]?.basis?.startsWith("Based on ") && <p className="starter-context-basis">{starters[0].basis}</p>}
+            <div role="status" aria-live="polite" className="starter-progress">
+              {starterStatus === "loading" && "Personalizing questions…"}
+              {starterStatus === "unavailable" && <>Showing example questions. <button type="button" onClick={onRetryStarters}>Retry personalization</button></>}
+            </div>
             <div className="starter-grid">
               {starters.map((starter) => (
                 <button
@@ -485,6 +491,7 @@ export default function ChatPane({
                   onClick={() => {
                     if (onUseStarter) {
                       onUseStarter(starter);
+                      requestAnimationFrame(() => inputRef.current?.focus());
                       return;
                     }
                     setInputValue(starter.prompt);

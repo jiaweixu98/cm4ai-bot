@@ -18,6 +18,8 @@ import { loadResearchContext, EMPTY_RESEARCH_CONTEXT, topicContext } from "./lib
 import { graphExploreFilters } from "./lib/graphExplore.mjs";
 import { conversationFollowUps } from "./lib/conversationFollowUps.mjs";
 import { bootstrapGraphSession } from "./lib/graphSession.mjs";
+import { starterInput } from "./lib/starterSuggestions.mjs";
+import { useStarterSuggestions } from "./lib/useStarterSuggestions";
 import { contextStarters } from "./lib/contextStarters.mjs";
 import { contextChoicesForRequest, ownPublicationChoices, MAX_CONTEXT_PEOPLE } from "./lib/contextChoices.mjs";
 import { accountSavedPeople } from "./lib/savedPeople.mjs";
@@ -1380,7 +1382,13 @@ export default function Home() {
     setInputValue(String(starter?.prompt || ""));
   }, []);
 
-  const starters = contextStarters({ choices: contextChoices, people: contextPeople, personIds: contextPersonIds, linked, profileName: authorInfo?.name || '' });
+  const starterOptions = {aid, linked, choices:contextChoices, people:contextPeople, personIds:contextPersonIds};
+  const starterSuggestions = useStarterSuggestions(
+    contextStarters({...starterOptions, profileName: authorInfo?.name || ""}),
+    starterInput(starterOptions), matrixUserToken,
+    uiReady && !openingSession && !contextOpen && !isLoading && !messages.length && !candidates.length && phase === PHASE.IDLE
+  );
+  const starters = starterSuggestions.cards;
   const suggestionContextKey = JSON.stringify({ aid, choices: contextChoices, people: contextPersonIds });
   useEffect(() => { setFollowUps([]); }, [suggestionContextKey]);
 
@@ -1690,6 +1698,8 @@ export default function Home() {
       <div className={`workspace ${workspaceClass}`} hidden={openingSession}>
         <ChatPane
           starters={starters}
+          starterStatus={starterSuggestions.status}
+          onRetryStarters={starterSuggestions.retry}
           profileName={linked ? authorInfo?.name || "" : ""}
           linkedResearcher={linked}
           messages={messages}

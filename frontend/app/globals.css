@@ -3612,3 +3612,7 @@ body,
 .coauthor-map-action strong {font-size:.9rem;}
 .coauthor-map-action small {margin-top:3px;color:#48636d;font-size:.77rem;}
 .map-symbol,.map-arrow {font-size:1.35rem;}
+
+.starter-progress { color: var(--muted, #525b66); font-size: 0.83rem; }
+.starter-progress:not(:empty) { margin: 0 0 0.6rem; }
+.starter-progress button { color: inherit; background: transparent; border: 0; cursor: pointer; font: inherit; text-decoration: underline; }

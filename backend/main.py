@@ -28,6 +28,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
+from conversation_starters import starter_router
 from context_selection import revalidate_session, resolve_references
 from catalog_context import ContextLibrary, is_author_id, is_catalog_author
 from sse_starlette.sse import EventSourceResponse
@@ -206,6 +207,8 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="CM4AI Bot API", lifespan=lifespan)
 
+
+app.include_router(starter_router(llm_request_slot))
 
 @app.exception_handler(PublicationDecisionsUnavailable)
 async def unavailable_publication_decisions(_request: Request, _error: PublicationDecisionsUnavailable):
