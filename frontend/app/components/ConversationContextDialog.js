@@ -8,6 +8,24 @@ import { publicationKey as key, selectPublications, removePublication, useEligib
 
 const affiliation = value => ["unknown", "affiliation unavailable"].includes(String(value || "").toLowerCase()) ? "" : value;
 
+// Native dialogs constrain their own document. In an embedded chat, the
+// browser can otherwise move focus into the graph when it reaches an edge.
+function keepTabInDialog(event) {
+  if (event.key !== "Tab") return;
+  const controls = [...event.currentTarget.querySelectorAll("button, input, select, textarea, a[href], summary, [tabindex]")]
+    .filter(element => {
+      if (element.tabIndex < 0 || element.matches(":disabled") || !element.getClientRects().length) return false;
+      const closedDetails = element.closest("details:not([open])");
+      return !closedDetails || element === closedDetails.querySelector("summary");
+    });
+  const first = controls[0], last = controls.at(-1);
+  const boundary = event.shiftKey ? first : last;
+  if (document.activeElement === boundary) {
+    event.preventDefault();
+    (event.shiftKey ? last : first).focus();
+  }
+}
+
 export default function ConversationContextDialog({ linked, aid, authorInfo, seekerName, choices, onChoices, onOpenProfile, people = [], workingContext = {}, attachments = [], onClose }) {
   const [details, setDetails] = useState(null);
   const [livePeople, setLivePeople] = useState([]);
@@ -136,6 +154,7 @@ export default function ConversationContextDialog({ linked, aid, authorInfo, see
   };
   return (
     <dialog ref={panel} id="chat-context-dialog" className="conversation-context" aria-labelledby="chat-context-heading"
+      onKeyDown={keepTabInDialog}
       onCancel={event => { event.preventDefault(); onClose(); }}
       onClick={event => {
         if (event.target !== panel.current) return;

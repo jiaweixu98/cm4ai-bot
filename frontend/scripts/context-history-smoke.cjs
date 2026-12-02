@@ -180,6 +180,29 @@ function fullSession(id) {
     await page.keyboard.press('Escape');
     assert.equal(await rail.count(),0,'Escape closes the mobile history rail');
 
+    // In an iframe the native modal alone can let Tab reach Graph's controls.
+    await page.route('**/context-dialog-host', route => route.fulfill({
+      contentType:'text/html',
+      body:'<button>Back to graph</button><iframe title="Ask TalentKG" style="width:95vw;height:80vh" src="/?aid=42&fresh=1"></iframe><button>Account</button>'
+    }));
+    await page.setViewportSize({width:1440, height:900});
+    await page.goto(BASE + '/context-dialog-host');
+    const chat = page.frameLocator('iframe');
+    const inFrameTrigger = chat.getByRole('button', {name:'Manage context'});
+    await inFrameTrigger.click();
+    const inFrameDialog = chat.getByRole('dialog', {name:'Conversation context'});
+    const close = inFrameDialog.getByRole('button', {name:'Close context'});
+    const last = inFrameDialog.getByText('Profile topics', {exact:true});
+    await last.waitFor();
+    await close.focus();
+    await page.keyboard.press('Shift+Tab');
+    assert.ok(await last.evaluate(el => el === document.activeElement && document.hasFocus()), 'Reverse Tab stays inside Chat');
+    await page.keyboard.press('Tab');
+    assert.ok(await close.evaluate(el => el === document.activeElement && document.hasFocus()), 'Forward Tab stays inside Chat');
+    await page.keyboard.press('Escape');
+    await inFrameDialog.waitFor({state:'detached'});
+    assert.ok(await inFrameTrigger.evaluate(el => el === document.activeElement && document.hasFocus()), 'Focus returns to the composer');
+
     assert.deepEqual(errors, []);
     console.log("PASS: owner-wide history, unchanged-open guard, legacy publication scope migration, explicit paper request, changed-chat save, composer dialog accessibility, draft retention and mobile history.");
   } finally {
