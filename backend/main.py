@@ -2723,8 +2723,7 @@ async def graph_explore(req: ExploreRequest):
     try:
         result = await app.state.explore_pool.run(explore_people,library,aid,req.topics,req.specialty,req.institution,req.geography,
                                         req.from_year,req.to_year,req.coauthors_only,req.offset,req.limit,
-                                        affiliation_lookup=_trusted_affiliations,work_ids=req.work_ids,publication_affiliation=req.publication_affiliation,topic_match=req.topic_match,
-                                        deadline=time.monotonic() + 50)
+                                        affiliation_lookup=_trusted_affiliations,work_ids=req.work_ids,publication_affiliation=req.publication_affiliation,topic_match=req.topic_match)
         result['matching_ids'] = [p['author_id'] for p in result['people']]
         return result
     except TimeoutError as exc:
@@ -2830,6 +2829,8 @@ async def explore_coauthors(aid: str, specialty: str = '', institution: str = ''
     tools = ResearchTools(_find_people_by_name,_get_author_details,lambda *_: [],library=load_paper_library())
     try:
         return await app.state.explore_pool.run(tools.explore_coauthors,aid,specialty,institution,geography,from_year,to_year)
+    except TimeoutError as exc:
+        raise HTTPException(503, 'This map filter took too long. Try narrowing the search.') from exc
     except ValueError as exc:
         raise HTTPException(status_code=400,detail=str(exc))
 
