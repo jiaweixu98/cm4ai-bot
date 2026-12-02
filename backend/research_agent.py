@@ -496,7 +496,7 @@ def _shortlist_cards(answer: ResearchAnswer, tools: ResearchTools) -> list[dict]
             papers = [p for p in person.get('papers',[]) if p.get('evidence_id') and p.get('title')]
             if papers:
                 entry = ShortlistEntry(author_id=person['author_id'],why=f'Shared publication: {papers[0]["title"]}',
-                                       evidence_ids=[p['evidence_id'] for p in papers[:2]])
+                                       evidence_ids=[p['evidence_id'] for p in papers])
                 entries[entry.author_id] = entry
     # The retrieval service owns candidate order. The model writes bounded reasons
     # for those candidates but cannot silently rerank the result set.
