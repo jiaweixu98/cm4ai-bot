@@ -6,6 +6,8 @@ sourced ROR locations.
 """
 import geography as geo
 import json
+import sqlite3
+import time
 from concurrent.futures import Future
 from paper_library import title_key
 from tkg_publications import normalise_institution
@@ -158,7 +160,7 @@ def _affiliations(library, pairs):
 
 def explore_people(library, author_id='', topics=(), specialty='', institution='', geography='',
                    from_year=None, to_year=None, coauthors_only=False, offset=0, limit=500,
-                   locations=None, affiliation_lookup=None, work_ids=None, publication_affiliation='all', topic_match='any'):
+                   locations=None, affiliation_lookup=None, work_ids=None, publication_affiliation='all', topic_match='any', deadline=None):
     """Apply publication constraints before counting researchers. In all-topic mode,
     different eligible papers may cover each topic. Geography uses current trusted affiliations."""
     if from_year is not None and to_year is not None and from_year > to_year:
@@ -191,11 +193,24 @@ def explore_people(library, author_id='', topics=(), specialty='', institution='
     if cached is not None:
         return page(cached)
     if not owner:
-        return page(flight.result())
+        return page(flight.result(timeout=None if deadline is None else max(0, deadline - time.monotonic())))
     try:
-        result = _compute_explore_people(library, author_id, topics, specialty, institution, geography,
-            from_year, to_year, coauthors_only, offset, limit, locations, affiliation_lookup,
-            work_ids, publication_affiliation, topic_match, revision)
+        db = library._db() if deadline is not None else None
+        if db is not None:
+            # This connection belongs to this worker thread. Interrupt long sorts
+            # as well as scans before the graph proxy's 60-second deadline.
+            db.set_progress_handler(lambda: time.monotonic() >= deadline, 8192)
+        try:
+            result = _compute_explore_people(library, author_id, topics, specialty, institution, geography,
+                from_year, to_year, coauthors_only, offset, limit, locations, affiliation_lookup,
+                work_ids, publication_affiliation, topic_match, revision, deadline)
+        except sqlite3.OperationalError as exc:
+            if deadline is not None and getattr(exc, 'sqlite_errorcode', None) == sqlite3.SQLITE_INTERRUPT:
+                raise TimeoutError('Map filter exceeded its time budget') from exc
+            raise
+        finally:
+            if db is not None:
+                db.set_progress_handler(None, 0)
         page(result)  # reject edits that committed during computation
         size = len(json.dumps(result, ensure_ascii=False).encode('utf-8'))
         with library._explore_lock:
@@ -221,7 +236,7 @@ def explore_people(library, author_id='', topics=(), specialty='', institution='
 
 def _compute_explore_people(library, author_id, topics, specialty, institution, geography,
                             from_year, to_year, coauthors_only, offset, limit, locations,
-                            affiliation_lookup, work_ids, publication_affiliation, topic_match, revision):
+                            affiliation_lookup, work_ids, publication_affiliation, topic_match, revision, deadline=None):
     conditions, args = [], []
     if coauthors_only:
         if not str(author_id).isdigit(): raise ValueError('Choose a focal researcher for recorded coauthors')
@@ -257,7 +272,9 @@ def _compute_explore_people(library, author_id, topics, specialty, institution, 
             else 'visible_paper_authors b JOIN papers p USING(work_id)')
     rows = library._db().execute(f"""SELECT DISTINCT b.author_id,{columns} FROM {join}
         WHERE {clauses} ORDER BY p.year DESC,p.work_id,b.author_id""", args)
-    for record in rows:
+    for index, record in enumerate(rows):
+        if deadline is not None and index % 512 == 0 and time.monotonic() >= deadline:
+            raise TimeoutError('Map filter exceeded its time budget')
         paper = dict(record); aid = int(paper.pop('author_id'))
         if coauthors_only:
             if aid not in coauthor_eligible:
@@ -287,6 +304,8 @@ def _compute_explore_people(library, author_id, topics, specialty, institution, 
             scope_args)]
     if institution or geography:
         for person in ordered:
+            if deadline is not None and time.monotonic() >= deadline:
+                raise TimeoutError('Map filter exceeded its time budget')
             affiliations = affiliation_lookup(person['author_id']) if affiliation_lookup else library.affiliations(person['author_id'])
             person['institutions'] = [a for a in affiliations if a.get('trusted') and a.get('is_current') and not a.get('end_year')]
         if institution:
