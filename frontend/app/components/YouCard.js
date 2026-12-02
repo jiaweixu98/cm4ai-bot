@@ -3,8 +3,9 @@ import { useEffect, useRef, useState } from "react";
 import { fetchAuthorDetails } from "../lib/api";
 import { matrixApiPath } from "../lib/apiPath.mjs";
 
-const affiliation = value => ["unknown", "affiliation unavailable"].includes(String(value || "").toLowerCase()) ? "" : value;
 import { publicationKey as key, selectPublications, removePublication, useEligiblePublications } from "../lib/contextChoices.mjs";
+
+const affiliation = value => ["unknown", "affiliation unavailable"].includes(String(value || "").toLowerCase()) ? "" : value;
 
 export default function YouCard({ linked, aid, authorInfo, seekerName, choices, onChoices, onOpenProfile, people = [], workingContext = {}, attachments = [], onClose }) {
   const [details, setDetails] = useState(null);
@@ -27,11 +28,12 @@ export default function YouCard({ linked, aid, authorInfo, seekerName, choices, 
   const affiliationFilter = publicationFilters.find(f => String(f.author_id) === author)?.affiliation || 'all';
   const selectedKeys = new Set(selected.map(key));
   const selectionMode = publicationScope === "selected";
-  const hasPages = page && (offset > 0 || page.total > 20);
+  const hasPages = page && (page.offset > 0 || page.total > page.limit);
   const available = page && !loading && !error ? page.total : null;
   const scopeCount = selectionMode ? (selected.length ? `${selected.length} selected` : "None selected")
     : available == null ? "" : `${available} available`;
-  const onlySelected = selectionMode && selected.length > 0;
+  const visibleWorks = new Set(page?.papers?.map(paper => paper.work_id));
+  const hasOffscreenSelection = selected.some(paper => !visibleWorks.has(paper.work_id));
   const interests = choices.personalContext?.useInterests === false ? [] : choices.personalContext?.topics || [];
 
   const pickerAuthor = String(page?.author_id || author);
@@ -47,7 +49,8 @@ export default function YouCard({ linked, aid, authorInfo, seekerName, choices, 
     const close = event => {
       if (event.key === "Escape") onClose();
       if (event.key === "Tab" && window.innerWidth <= 960) {
-        const controls = [...panel.current.querySelectorAll('button:not(:disabled),input,textarea,select,[tabindex="0"]')];
+        const controls = [...panel.current.querySelectorAll('button, input, textarea, select, a[href], summary, [tabindex="0"]')]
+          .filter(element => !element.disabled && element.tabIndex >= 0 && element.getClientRects().length > 0);
         const first = controls[0], last = controls[controls.length - 1];
         if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
         if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
@@ -146,10 +149,10 @@ export default function YouCard({ linked, aid, authorInfo, seekerName, choices, 
             </ul>
             {hasPages && <nav className="context-pagination" aria-label="Publication pages">
               <button className="you-more" type="button" disabled={loading || !offset} onClick={() => {pageNavigation.current=true; setOffset(Math.max(0,offset-20));}}>Previous</button>
-              <span>{offset+1}–{offset+page.papers.length} of {page.total}</span>
+              <span>{page.offset+1}–{page.offset+page.papers.length} of {page.total}</span>
               <button className="you-more" type="button" disabled={loading || Boolean(error) || offset+20>=page.total} onClick={() => {pageNavigation.current=true;setOffset(offset+20);}}>Next</button>
             </nav>}
-            {onlySelected && (hasPages || query) && <details className="context-disclosure-list"><summary>Review selected papers</summary>
+            {selectionMode && hasOffscreenSelection && <details className="context-disclosure-list"><summary>Review selected papers</summary>
               <ul className="you-papers">{selected.map(p => <li className="you-paper-block" key={key(p)}>{p.title}
                 <button className="you-more" type="button" aria-label={`Remove ${p.title}`} onClick={() => onChoices(removePublication(choices,p))}>Remove</button>
               </li>)}</ul></details>}

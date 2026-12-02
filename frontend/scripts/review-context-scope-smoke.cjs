@@ -89,7 +89,7 @@ const papers=Array.from({length:9},(_,i)=>({work_id:`W100${i}`,title:`Fixture pu
       await aborted;
       interestRead.resolve();
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-      console.log(`PASS ${width}px: clear all/selected modes, explicit zero request, eight-paper limit, reset and single selection`);
+      console.log(`PASS ${width}px: clear all/selected modes, explicit zero request, all nine publications submitted, reset and single selection`);
       await context.close();
     }
   }finally{await browser.close();}
