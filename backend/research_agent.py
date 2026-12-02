@@ -36,9 +36,9 @@ _MODEL_NUMBER = re.compile(r"\s*\[\d{1,3}\]")
 # Counts in generated display statements refer to visible cards. Publication
 # counts, years and the full map total are separate quantities.
 _DISPLAYED_COUNT = re.compile(
-    r"\b(?P<prefix>(?:show(?:s|ing)?|display(?:s|ing)?|list(?:s|ing)?|"
-    r"present(?:s|ing)?) (?:these |the following |the first ))"
-    r"(?P<count>\d+) (?=(?:entries|coauthors?|people|researchers?|cards?)\b)", re.I)
+    r"\b(?P<verb>show(?:s|ing)?|display(?:s|ing)?|list(?:s|ing)?|"
+    r"present(?:s|ing)?) (?:these|the following|the first) "
+    r"(?P<count>\d+) (?:entries|coauthors?|people|researchers?|cards?)\b", re.I)
 _LIST_ITEM = re.compile(r"^\s*([-*]|\d+\.)\s+")
 # "his" is always possessive, so "their" is a safe substitute; other pronouns need rephrasing.
 _HIS = re.compile(r"\b[Hh]is\b")
@@ -697,7 +697,9 @@ def render_answer(answer: ResearchAnswer, tools: ResearchTools) -> dict:
         for part in block.parts:
             wording = _neutral(_MODEL_NUMBER.sub("", part.text).strip())
             if cards and coauthor_total is not None:
-                wording = _DISPLAYED_COUNT.sub(lambda match: f"{match['prefix']}{len(cards)} ", wording)
+                wording = _DISPLAYED_COUNT.sub(
+                    lambda match: f"{match['verb']} the coauthors below"
+                    if int(match["count"]) > len(cards) else match[0], wording)
             piece = place(wording, part.evidence_ids)
             if not piece.strip():
                 continue
