@@ -35,6 +35,7 @@ EXCERPT_CHARS = 700
 LIBRARY_SCOPE = "papers by researchers in the catalog"
 RRF_K = 60
 PublicationBasis = Literal["chat_background", "author_catalog"]
+AuthorshipFilter = Literal["all", "shared_with_me", "without_me"]
 
 
 def paper_title(paper) -> str:
@@ -408,7 +409,8 @@ class ResearchTools:
         return {"status": "ok" if person else "not_found", "person": person}
 
     def list_author_publications(self, author_id: str, offset: int = 0, from_year: int | None = None,
-                                 to_year: int | None = None, institution: str = '') -> dict:
+                                 to_year: int | None = None, institution: str = '',
+                                 authorship: AuthorshipFilter = 'all') -> dict:
         """Page through an explicitly requested catalog bibliography, respecting live authorship decisions."""
         self._charge('list_author_publications')
         focal = str(author_id or self.self_id).strip()
@@ -433,16 +435,52 @@ class ResearchTools:
                 return {'status': 'unknown_affiliation', 'papers': [],
                         'available_institutions': [o['institution'] for o in options]}
             affiliation = option['group_id']
+        if authorship not in ('all', 'shared_with_me', 'without_me'):
+            raise ValueError('Unknown authorship filter')
+        viewer = self.library.canonical_author(self.self_id)
+        comparison_revision = None
+        reviewed_viewer_works = set()
+        visible_viewer_works = set()
+        if viewer.isdigit() and focal.isdigit() and viewer != focal:
+            # Curated records use per-person local work identifiers. Only indexed
+            # authors can be compared on the same set of stable work IDs.
+            comparison_revision = self.library.explore_cache_revision()
+            reviewed_viewer_works = self.library.eligible_work_ids(viewer)
+            if reviewed_viewer_works:
+                visible_viewer_works = self.library.visible_work_ids(viewer)
+        if authorship != 'all' and not reviewed_viewer_works:
+            return {'status': 'comparison_unavailable', 'papers': [],
+                    'message': 'A comparison requires two distinct indexed authors and a reviewed publication record for the linked researcher.'}
+        work_ids = None
+        if authorship == 'shared_with_me':
+            work_ids = reviewed_viewer_works
+        elif authorship == 'without_me':
+            # A visible authorship awaiting review is unknown, not independent.
+            work_ids = self.library.eligible_work_ids(focal) - visible_viewer_works
         page = self.library.publication_page(focal, offset=offset, limit=20, affiliation=affiliation,
-                                             from_year=from_year, to_year=to_year)
-        papers = [self._remember_paper(focal, library_paper(row)) for row in page['papers']]
-        self.bibliography_evidence_ids.update(p['evidence_id'] for p in papers if p)
-        end = offset + len(papers)
+                                             from_year=from_year, to_year=to_year, work_ids=work_ids)
+        if comparison_revision is not None and self.library.explore_cache_revision() != comparison_revision:
+            return {'status': 'retry', 'papers': [], 'message': 'Publication records changed during the comparison. Retry the lookup.'}
+        papers = []
+        for row in page['papers']:
+            record = self._remember_paper(focal, library_paper(row))
+            if not record:
+                continue
+            paper = _with_excerpt(record)
+            if reviewed_viewer_works:
+                work = row['work_id']
+                relation = 'shared' if work in reviewed_viewer_works else 'not_recorded_together'
+                if work in visible_viewer_works and work not in reviewed_viewer_works:
+                    relation = 'unconfirmed'
+                paper = {**paper, 'catalog_authorship': relation}
+            papers.append(paper)
+            self.bibliography_evidence_ids.add(record['evidence_id'])
+        end = offset + len(page['papers'])
         return {'status': 'ok', 'author_id': focal, 'name': person['name'],
                 'profile_evidence_id': person['profile_evidence_id'], 'total': page['total'],
-                'filters': {'institution': institution, 'from_year': from_year, 'to_year': to_year},
-                'papers': [_with_excerpt(paper) for paper in papers if paper],
-                'next_offset': end if papers and end < page['total'] else None}
+                'filters': {'institution': institution, 'from_year': from_year, 'to_year': to_year,
+                            'authorship': authorship}, 'authorship_comparison_available': bool(reviewed_viewer_works),
+                'papers': papers, 'next_offset': end if end < page['total'] and page['papers'] else None}
 
     def _fuse(self, facets: list[str], scope: str, exclude_ids: list[str]) -> list[dict]:
         # Existing retrieval scores are not comparable across independently phrased

@@ -53,6 +53,17 @@ class CatalogContextTests(unittest.TestCase):
         return ResearchTools(lambda *_:[], self.main['_get_author_details'],lambda *_:[],
                              path=Mock(),similar=Mock(),library=self.library,self_id='-1')
 
+    def test_unlinked_and_curated_catalogs_do_not_assume_shared_authorship(self):
+        service = self.service()
+        for viewer, focal in [('unlinked', '1'), ('-1', '1'), ('1', '-1'), ('1', '1')]:
+            service.self_id = viewer
+            plain = service.list_author_publications(focal)
+            self.assertEqual(plain['status'], 'ok')
+            self.assertFalse(plain['authorship_comparison_available'])
+            self.assertTrue(all('catalog_authorship' not in p for p in plain['papers']))
+            self.assertEqual(service.list_author_publications(focal, authorship='without_me')['status'],
+                             'comparison_unavailable')
+
     def test_curated_identity_papers_and_picker_keep_graph_fields(self):
         details=self.main['_get_author_details']('-1')
         self.assertEqual(details['affiliation'],'Reviewed Institute')

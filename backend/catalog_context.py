@@ -93,14 +93,16 @@ class ContextLibrary:
         return self.snapshot.owns(author_id, work_id) if self.snapshot is not None else False
 
     def publication_page(self, author_id, query='', offset=0, limit=20, affiliation='all', *,
-                         from_year=None, to_year=None):
+                         from_year=None, to_year=None, work_ids=None):
         if not is_catalog_author(author_id):
             if self.snapshot is None:
                 raise BridgeMetadataUnavailable('Publication catalog is temporarily unavailable')
             return self.snapshot.publication_page(author_id,query,offset,limit,affiliation,
-                                                  from_year=from_year, to_year=to_year)
+                                                  from_year=from_year, to_year=to_year, work_ids=work_ids)
         _, _, policy = self.publication_condition(author_id,affiliation)
         papers = [p for p in self.author_works(author_id) if query.casefold() in p['title'].casefold()]
+        if work_ids is not None:
+            papers = [p for p in papers if p['work_id'] in work_ids]
         if from_year is not None or to_year is not None:
             papers = [p for p in papers if str(p.get('year')).isdigit()
                       and (from_year is None or int(p['year']) >= from_year)

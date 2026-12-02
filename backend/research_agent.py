@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
 import research_skills
 from paper_library import doi_key, work_key
-from research_tools import PublicationBasis, ResearchTools
+from research_tools import AuthorshipFilter, PublicationBasis, ResearchTools
 from tkg_publications import normalized_words
 
 # Share the existing backend index. Serialize its CPU work rather than creating
@@ -202,7 +202,11 @@ search and summarize the literature. Adapt to what the user actually asks.
   author_id for the signed-in researcher. Use publication_basis=author_catalog for a
   request about their recorded network. Use chat_background for coauthors on selected
   papers or when continuing a search restricted to those papers.
-  Keep its order and requested result count. A linked identity is sufficient even
+  For "across all my papers", run one aggregate author_catalog search, leaving years,
+  specialty and institution empty unless the user explicitly requests a restriction.
+  Do not derive a filter from a paper title, a paper's year, or an earlier narrower search.
+  The final explore_coauthors call supplies the map's filters and must represent the
+  complete requested result. Keep its order and requested result count. A linked identity is sufficient even
   if people added to chat are different; do not ask which researcher for "my".
   Show the coauthors first when dates or institutions have not been specified, then
   offer to narrow by shared-publication years or coauthors' current institutions.
@@ -230,10 +234,17 @@ search and summarize the literature. Adapt to what the user actually asks.
 - For an author's publication list, use list_author_publications. An empty author_id
   means the linked user. "Check all my papers" or "I have three, check them all" asks
   for that catalog lookup, including when their chat background contains one paper or
-  none. Do not ask them to change settings. For coauthors' own publication lists, use
-  their catalog IDs from the conversation's verified results and look up each author;
-  their individual records include work independent of the shared papers. If the
-  requested coauthors are ambiguous, ask which people they mean. Pass any requested
+  none. Do not ask them to change settings. If the user asks whether you can see their
+  coauthors' publication lists and several people qualify, answer yes and ask whose
+  list they want. Name a few verified choices if useful. Do not open multiple catalogs
+  for a capability question. Look up multiple people only when asked for those lists
+  or a comparison, and report only totals actually returned. For a named coauthor's
+  publications, look up that author. Use authorship=shared_with_me to list or count
+  shared works, without_me for works not recorded together, and all for the whole list.
+  Describe the relationship only from catalog_authorship on that row. An unconfirmed
+  or unavailable comparison supports no claim about joint authorship. A missing joint
+  record describes this catalog only. Never infer independent work from the user's
+  selected papers, paper titles, gaps in displayed results, or chat history. Pass any requested
   publication years and paper affiliation. If the institution is unknown, clarify from
   available_institutions rather than dropping the filter. Follow next_offset
   for a complete list; distinguish the catalog total from the number actually examined.
@@ -832,9 +843,10 @@ async def stream_research_turn(req, services: ResearchTools, model: str) -> Asyn
 
     @function_tool(failure_error_function=_tool_error)
     async def list_author_publications(author_id: str, offset: int = 0, from_year: int | None = None,
-                                       to_year: int | None = None, institution: str = '') -> dict:
+                                       to_year: int | None = None, institution: str = '',
+                                       authorship: AuthorshipFilter = 'all') -> dict:
         """Read a requested author's catalog bibliography. Use "" for the linked user; begin at offset 0 and follow next_offset. Includes non-shared papers and respects reviewed authorship."""
-        return await call(services.list_author_publications, author_id, offset, from_year, to_year, institution)
+        return await call(services.list_author_publications, author_id, offset, from_year, to_year, institution, authorship)
 
     @function_tool(failure_error_function=_tool_error)
     async def search_people(question: str, requirements: list[str], scope: Literal["all", "bridge2ai"],
