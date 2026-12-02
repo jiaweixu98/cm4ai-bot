@@ -378,7 +378,7 @@ class DiscoveryTests(unittest.TestCase):
                 self.assertEqual([p['work_id'] for p in own['papers']], ['W1001', 'W1003'])
                 self.assertEqual(own['total'], 2)
                 self.assertIsNone(own['next_offset'])
-                self.assertTrue(all(p['evidence_id'] in tools.evidence for p in own['papers']))
+                self.assertTrue(all(p['evidence_id'] in tools.bibliography_evidence_ids for p in own['papers']))
                 coauthor = tools.list_author_publications('2')
                 self.assertEqual({p['work_id'] for p in coauthor['papers']}, {'W1001', 'W1002'})
                 network = tools.explore_coauthors('', '', '', '', None, None, publication_basis='author_catalog')
