@@ -15,6 +15,8 @@ from urllib import error as urllib_error
 from urllib import parse as urllib_parse
 from urllib import request as urllib_request
 
+MAX_SHORTLIST_CARDS = 10
+
 OPENALEX_BASE = "https://api.openalex.org"
 OPENALEX_URL = f"{OPENALEX_BASE}/works"
 OPENALEX_FIELDS = "id,display_name,publication_year,doi,abstract_inverted_index,authorships,cited_by_count"
@@ -382,7 +384,7 @@ class ResearchTools:
         indexed = self.library.snapshot if isinstance(self.library, ContextLibrary) else self.library
         if indexed is None: return {'status':'unavailable','people':[]}
         result = explore(indexed,focal,specialty,institution,'',from_year,to_year,
-                         limit=limit,
+                         limit=min(limit, MAX_SHORTLIST_CARDS),
                          affiliation_lookup=lambda aid: (self.details(aid) or {}).get("affiliations", []),
                          work_ids=works,publication_affiliation=affiliation)
         result = {**result, 'filters': {**result['filters'], 'publication_basis': publication_basis}}

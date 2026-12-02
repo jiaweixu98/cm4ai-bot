@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
 import research_skills
 from paper_library import doi_key, work_key
-from research_tools import AuthorshipFilter, PublicationBasis, ResearchTools
+from research_tools import MAX_SHORTLIST_CARDS, AuthorshipFilter, PublicationBasis, ResearchTools
 from tkg_publications import normalized_words
 
 # Share the existing backend index. Serialize its CPU work rather than creating
@@ -33,6 +33,12 @@ REASONING_EFFORTS = {"none", "low", "medium", "high", "xhigh"}
 MAX_TURNS = 14
 TURN_SECONDS = 170
 _MODEL_NUMBER = re.compile(r"\s*\[\d{1,3}\]")
+# Counts in generated display statements refer to visible cards. Publication
+# counts, years and the full map total are separate quantities.
+_DISPLAYED_COUNT = re.compile(
+    r"\b(?P<prefix>(?:show(?:s|ing)?|display(?:s|ing)?|list(?:s|ing)?|"
+    r"present(?:s|ing)?) (?:these |the following |the first ))"
+    r"(?P<count>\d+) (?=(?:entries|coauthors?|people|researchers?|cards?)\b)", re.I)
 _LIST_ITEM = re.compile(r"^\s*([-*]|\d+\.)\s+")
 # "his" is always possessive, so "their" is a safe substitute; other pronouns need rephrasing.
 _HIS = re.compile(r"\b[Hh]is\b")
@@ -145,7 +151,7 @@ class ResearchAnswer(BaseModel):
     model_config = ConfigDict(extra="forbid")
     blocks: list[AnswerBlock] = Field(min_length=1, max_length=12)
     shortlist: list[ShortlistEntry] = Field(
-        max_length=10, description="People recommended in this turn, best first; [] when not recommending.")
+        max_length=MAX_SHORTLIST_CARDS, description="People recommended in this turn, best first; [] when not recommending.")
     shortlist_kind: Literal["mentors", "collaborators", "researchers"]
     shortlist_title: str = Field(description="Short topic label for the shortlist, e.g. 'multi-site sepsis model validation'.")
     result_update: Literal["keep", "replace", "clear"] = Field(
@@ -206,7 +212,9 @@ search and summarize the literature. Adapt to what the user actually asks.
   specialty and institution empty unless the user explicitly requests a restriction.
   Do not derive a filter from a paper title, a paper's year, or an earlier narrower search.
   The final explore_coauthors call supplies the map's filters and must represent the
-  complete requested result. Keep its order and requested result count. A linked identity is sufficient even
+  complete requested result. Keep its order. The application states the total number of
+  map matches and the number of cards shown. Leave those counts to the application
+  and describe the shared publications in your answer. A linked identity is sufficient even
   if people added to chat are different; do not ask which researcher for "my".
   Show the coauthors first when dates or institutions have not been specified, then
   offer to narrow by shared-publication years or coauthors' current institutions.
@@ -607,6 +615,8 @@ def render_answer(answer: ResearchAnswer, tools: ResearchTools) -> dict:
                 ids = [card_evidence[pid] for pid in block.person_ids if pid in card_evidence]
             part.evidence_ids = ids
     cards = _shortlist_cards(answer, tools)
+    search = tools.publication_search or {}
+    coauthor_total = search.get("total") if search.get("kind") == "explore_coauthors" else None
     card_names = [c["name"].casefold() for c in cards]
     blocks = []
     displayed_ids = {card['author_id'] for card in cards}
@@ -685,7 +695,10 @@ def render_answer(answer: ResearchAnswer, tools: ResearchTools) -> dict:
     for block in blocks:
         text, prose, titled_line = "", 0, False
         for part in block.parts:
-            piece = place(_neutral(_MODEL_NUMBER.sub("", part.text).strip()), part.evidence_ids)
+            wording = _neutral(_MODEL_NUMBER.sub("", part.text).strip())
+            if cards and coauthor_total is not None:
+                wording = _DISPLAYED_COUNT.sub(lambda match: f"{match['prefix']}{len(cards)} ", wording)
+            piece = place(wording, part.evidence_ids)
             if not piece.strip():
                 continue
             piece = _TITLE_INLINE.sub(r"\1\n- ", piece)
@@ -703,6 +716,12 @@ def render_answer(answer: ResearchAnswer, tools: ResearchTools) -> dict:
                            or (piece.startswith("**") and "\n- " in piece))
         if text:
             paragraphs.append(text)
+    if cards and coauthor_total is not None:
+        noun = "coauthor" if coauthor_total == 1 else "coauthors"
+        if len(cards) < coauthor_total:
+            paragraphs.insert(0, f"Showing {len(cards)} of {coauthor_total} matching recorded coauthors.")
+        else:
+            paragraphs.insert(0, f"The map has {coauthor_total} matching recorded {noun}.")
     searched = any(call in {"search_people", "assemble_team", "find_similar_work", "find_paper_audience", "explore_coauthors"} for call in tools.calls)
     result_update = ("replace" if cards or searched
                      else "keep" if answer.result_update == "replace" else answer.result_update)
@@ -880,7 +899,7 @@ async def stream_research_turn(req, services: ResearchTools, model: str) -> Asyn
     async def explore_coauthors(author_id: str, specialty: str, institution: str, geography: str,
                                 from_year: int | None, to_year: int | None, limit: int = 8,
                                 publication_basis: PublicationBasis = "chat_background") -> dict:
-        """Filter recorded coauthors by shared-paper specialty and inclusive years, and by the coauthor's current trusted institution. Use the requested count as limit (1-20; default 8). Retain active coauthor filters for follow-ups unless changed or removed. Empty author_id uses the signed-in person, independently of selected chat people. Pass geography as empty. A shared paper must support the specialty. If people is empty, use nearby_topics."""
+        """Filter recorded coauthors by shared-paper specialty and inclusive years, and by the coauthor's current trusted institution. Use the requested count as limit (default 8). Chat shows at most ten cards; the map includes every match. Retain active coauthor filters for follow-ups unless changed or removed. Empty author_id uses the signed-in person, independently of selected chat people. Pass geography as empty. A shared paper must support the specialty. If people is empty, use nearby_topics."""
         return await call(services.explore_coauthors, author_id, specialty, institution, geography, from_year, to_year, limit, publication_basis, executor=_network_executor)
 
     @function_tool(failure_error_function=_tool_error)

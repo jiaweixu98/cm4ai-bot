@@ -593,6 +593,48 @@ class DiscoveryTests(unittest.TestCase):
                          [full['people'][0]['author_id']])
         self.assertEqual(len(tools.result_people), 1)
 
+    def test_chat_card_limit_and_full_map_count_are_distinct(self):
+        from research_agent import ShortlistEntry, render_answer
+        from research_tools import MAX_SHORTLIST_CARDS
+        with sqlite3.connect(self.path / 'papers.sqlite') as db:
+            db.executemany("INSERT INTO paper_authors VALUES('W1001',?,2,'unknown')",
+                           [(aid,) for aid in range(10, 55)])
+        tools = self._tools()
+        result = tools.explore_coauthors('1', '', '', '', 2021, None, limit=20)
+        self.assertEqual(result['total'], 46)
+        self.assertEqual((result['limit'], len(result['people'])), (MAX_SHORTLIST_CARDS, MAX_SHORTLIST_CARDS))
+        self.assertTrue(result['has_more'])
+        text = ('The map shows these 20 entries. Each author has one shared paper. '
+                'The map lists 46 researchers in total.')
+        rendered = render_answer(self._answer(text), tools)
+        self.assertEqual(len(rendered['shortlist']), 10)
+        self.assertTrue(rendered['reply'].startswith('Showing 10 of 46 matching recorded coauthors.'))
+        self.assertNotIn('these 20 entries', rendered['reply'])
+        self.assertIn('one shared paper', rendered['reply'])
+        self.assertIn('map lists 46 researchers', rendered['reply'])
+
+        # A model may recommend a subset of the candidates. Count the final cards.
+        first = result['people'][0]
+        entry = ShortlistEntry(author_id=first['author_id'], why='A shared paper.',
+                               evidence_ids=[first['papers'][0]['evidence_id']])
+        subset = render_answer(self._answer(text, shortlist=[entry]), tools)
+        self.assertEqual(len(subset['shortlist']), 1)
+        self.assertTrue(subset['reply'].startswith('Showing 1 of 46'))
+        self.assertNotIn('these 20 entries', subset['reply'])
+
+        # The map retains every author, on independently paginated pages.
+        ids = []
+        for offset in range(0, 46, 14):
+            page = explore_people(self.library, '1', coauthors_only=True, from_year=2021,
+                                  offset=offset, limit=14)
+            self.assertEqual(page['total'], 46)
+            self.assertEqual(page['has_more'], offset + len(page['people']) < 46)
+            ids.extend(p['author_id'] for p in page['people'])
+        self.assertEqual(len(set(ids)), 46)
+        self.assertEqual(ids[:10], [p['author_id'] for p in rendered['shortlist']])
+        small = tools.explore_coauthors('1', '', '', '', 2021, None, limit=1)
+        self.assertEqual((len(small['people']), small['total']), (1, 46))
+
     def test_promote_abstention_does_not_publish_nearest_papers(self):
         from research_agent import render_answer
         tools = self._tools()
