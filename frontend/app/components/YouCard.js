@@ -18,6 +18,7 @@ export default function YouCard({ linked, aid, authorInfo, seekerName, choices, 
   const [profileError, setProfileError] = useState("");
   const [profileRetry, setProfileRetry] = useState(0);
   const panel = useRef(null);
+  const panelHeader = useRef(null);
   const paperList = useRef(null);
   const pageNavigation = useRef(false);
   const [loading, setLoading] = useState(false);
@@ -92,6 +93,12 @@ export default function YouCard({ linked, aid, authorInfo, seekerName, choices, 
         if (!response.ok) throw new Error("Publications could not be loaded.");
         const result = await response.json();
         if (controller.signal.aborted) return;
+        if (offset > 0 && offset >= result.total) {
+          const lastOffset = Math.max(0, Math.floor((result.total - 1) / result.limit) * result.limit);
+          setPage(null);
+          setOffset(lastOffset);
+          return;
+        }
         setPage(result);
       } catch (e) { if (e.name !== "AbortError") setError(e.message); }
       finally { if (!controller.signal.aborted) setLoading(false); }
@@ -100,9 +107,12 @@ export default function YouCard({ linked, aid, authorInfo, seekerName, choices, 
   }, [author, query, offset, affiliationFilter, retry]);
 
   useEffect(() => {
-    if(page && !loading && pageNavigation.current) {
-      paperList.current?.scrollIntoView({block:"start"});
-      pageNavigation.current=false;
+    if (page && !loading && pageNavigation.current && paperList.current && panelHeader.current) {
+      const top = paperList.current.getBoundingClientRect().top;
+      const headerBottom = panelHeader.current.getBoundingClientRect().bottom;
+      panel.current.scrollTop += top - headerBottom - 8;
+      paperList.current.querySelector('input:not(:disabled)')?.focus({preventScroll:true});
+      pageNavigation.current = false;
     }
   }, [page, loading]);
 
@@ -119,7 +129,7 @@ export default function YouCard({ linked, aid, authorInfo, seekerName, choices, 
   return <>
     <button className="context-scrim" type="button" aria-label="Close context panel" onClick={onClose} />
     <aside ref={panel} className="conversation-context" aria-label="Conversation context">
-      <div className="context-panel-head"><h2>Conversation context</h2><button type="button" className="ghost-btn" onClick={onClose} aria-label="Close context">×</button></div>
+      <div className="context-panel-head" ref={panelHeader}><h2>Conversation context</h2><button type="button" className="ghost-btn" onClick={onClose} aria-label="Close context">×</button></div>
       <div className="you-edit-body">
         {(details?.name || authorInfo?.name || seekerName) && <section><h3 className="context-section-label">Profile</h3>
           {linked ? <button className="you-name" type="button" onClick={() => onOpenProfile(aid)}>{details?.name || authorInfo?.name || seekerName}</button>
@@ -144,7 +154,7 @@ export default function YouCard({ linked, aid, authorInfo, seekerName, choices, 
             <ul ref={paperList} className="you-papers" aria-label="Choose publications" aria-busy={loading}>
               {!error && page?.papers?.map(p => <li key={p.work_id}>
                 <label className="you-paper-choice"><input type="checkbox" checked={selectedKeys.has(`${pickerAuthor}:${p.work_id}`)} disabled={loading} onChange={() => toggle(p)} />
-                  <span>{p.title}<small>{[p.year, p.journal].filter(Boolean).join(" · ")}{page.papers.some(other => other.work_id !== p.work_id && other.title === p.title) && (p.doi || p.work_id) ? ` · ${String(p.doi || p.work_id).replace(/^https?:\/\/doi\.org\//i, "")}` : ""}</small></span></label>
+                  <span>{p.title}<small>{[p.year, p.journal].filter(Boolean).join(" · ")}{(p.has_duplicate_title || page.papers.some(other => other.work_id !== p.work_id && other.title === p.title)) && (p.doi || p.work_id) ? ` · ${String(p.doi || p.work_id).replace(/^https?:\/\/doi\.org\//i, "")}` : ""}</small></span></label>
               </li>)}
             </ul>
             {hasPages && <nav className="context-pagination" aria-label="Publication pages">
