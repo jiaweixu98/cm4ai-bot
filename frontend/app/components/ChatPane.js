@@ -411,7 +411,9 @@ export default function ChatPane({
           }}
         >
           <IconContext /><span>Context</span>
-          {selectedProfilePaperCount != null && <span className="profile-paper-count" aria-hidden="true">{selectedProfilePaperCount}</span>}
+          {selectedProfilePaperCount != null && <span className="profile-paper-count" aria-hidden="true">
+            {selectedProfilePaperCount} {selectedProfilePaperCount === 1 ? "paper" : "papers"}
+          </span>}
         </button>
         {selectedProfilePaperCount != null && <span className="sr-only" id="chat-context-count">
           {selectedProfilePaperCount} profile {selectedProfilePaperCount === 1 ? "paper" : "papers"} selected
@@ -419,7 +421,7 @@ export default function ChatPane({
         <input
           ref={fileInputRef}
           type="file"
-          className="sr-only"
+          hidden
           multiple
           disabled={Boolean(queuedFollowUp)}
           accept=".pdf,.docx,.txt,.md,.markdown,.tex"

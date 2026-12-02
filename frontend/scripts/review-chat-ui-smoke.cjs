@@ -39,6 +39,15 @@ const labels = ['Find a mentor', 'Build a team', 'Find a niche', 'Explore', 'Col
         await page.getByLabel('Describe the research help you need').waitFor();
         assert.equal(await page.locator('.starter-card').count(),6);
       };
+      if (profile === 'google-unlinked') {
+        await open();
+        await page.getByRole('button', {name:'Manage context'}).click();
+        const dialog = page.getByRole('dialog', {name:'Conversation context'});
+        await dialog.getByText(/No research profile linked/).waitFor();
+        await dialog.getByText('Single-cell biology', {exact:true}).waitFor();
+        assert.equal(await dialog.getByRole('radio').count(), 0);
+        await page.keyboard.press('Escape');
+      }
       if (!process.argv.includes('--ime-only')) for (const label of labels) {
         await open();
         await page.locator('.starter-card').filter({has:page.getByText(label,{exact:true})}).click();
