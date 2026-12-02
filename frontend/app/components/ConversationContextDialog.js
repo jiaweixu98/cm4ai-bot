@@ -1,3 +1,4 @@
+import { IconClose } from "./icons";
 import ResearchContextEditor from "./ResearchContextEditor";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { fetchAuthorDetails } from "../lib/api";
@@ -7,7 +8,7 @@ import { publicationKey as key, selectPublications, removePublication, useEligib
 
 const affiliation = value => ["unknown", "affiliation unavailable"].includes(String(value || "").toLowerCase()) ? "" : value;
 
-export default function YouCard({ linked, aid, authorInfo, seekerName, choices, onChoices, onOpenProfile, people = [], workingContext = {}, attachments = [], onClose }) {
+export default function ConversationContextDialog({ linked, aid, authorInfo, seekerName, choices, onChoices, onOpenProfile, people = [], workingContext = {}, attachments = [], onClose }) {
   const [details, setDetails] = useState(null);
   const [livePeople, setLivePeople] = useState([]);
   const [author, setAuthor] = useState(linked ? String(aid) : "");
@@ -45,7 +46,6 @@ export default function YouCard({ linked, aid, authorInfo, seekerName, choices, 
     : available == null ? "" : `${available} available`;
   const visibleWorks = new Set(page?.papers?.map(paper => paper.work_id));
   const hasOffscreenSelection = selected.some(paper => !visibleWorks.has(paper.work_id));
-  const interests = choices.personalContext?.useInterests === false ? [] : choices.personalContext?.topics || [];
 
   const pickerAuthor = String(page?.author_id || author);
   const authors = linked ? [{authorId:String(aid),name:details?.name || authorInfo?.name || seekerName || "Your profile"}] : [];
@@ -55,20 +55,14 @@ export default function YouCard({ linked, aid, authorInfo, seekerName, choices, 
   }, [authorKeys, author]);
 
   useEffect(() => {
-    const previous = document.activeElement;
-    panel.current?.querySelector("button")?.focus();
-    const close = event => {
-      if (event.key === "Escape") onClose();
-      if (event.key === "Tab" && window.innerWidth <= 960) {
-        const controls = [...panel.current.querySelectorAll('button, input, textarea, select, a[href], summary, [tabindex="0"]')]
-          .filter(element => !element.disabled && element.tabIndex >= 0 && element.getClientRects().length > 0);
-        const first = controls[0], last = controls[controls.length - 1];
-        if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
-        if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
-      }
+    const dialog = panel.current;
+    const trigger = document.activeElement;
+    dialog.showModal();
+    return () => {
+      dialog.close();
+      const target = trigger?.isConnected ? trigger : document.getElementById("chat-context-trigger");
+      target?.focus({ preventScroll: true });
     };
-    document.addEventListener("keydown", close);
-    return () => { document.removeEventListener("keydown", close); previous?.focus?.(); };
   }, []);
 
   useEffect(() => {
@@ -136,19 +130,32 @@ export default function YouCard({ linked, aid, authorInfo, seekerName, choices, 
     setOffset(0);
     onChoices(useEligiblePublications(choices));
   };
-  return <>
-    <button className="context-scrim" type="button" aria-label="Close context panel" onClick={onClose} />
-    <aside ref={panel} className="conversation-context" aria-label="Conversation context">
-      <div className="context-panel-head" ref={panelHeader}><h2>Conversation context</h2><button type="button" className="ghost-btn" onClick={onClose} aria-label="Close context">×</button></div>
+  const openProfile = authorId => {
+    onClose();
+    onOpenProfile(authorId);
+  };
+  return (
+    <dialog ref={panel} id="chat-context-dialog" className="conversation-context" aria-labelledby="chat-context-heading"
+      onCancel={event => { event.preventDefault(); onClose(); }}
+      onClick={event => {
+        if (event.target !== panel.current) return;
+        const {left, right, top, bottom} = panel.current.getBoundingClientRect();
+        if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) onClose();
+      }}>
+      <div className="context-panel-head" ref={panelHeader}>
+        <h2 id="chat-context-heading">Conversation context</h2>
+        <button type="button" className="ghost-btn" autoFocus onClick={onClose} aria-label="Close context"><IconClose /></button>
+      </div>
       <div className="you-edit-body">
         {(details?.name || authorInfo?.name || seekerName) && <section><h3 className="context-section-label">Profile</h3>
-          {linked ? <button className="you-name" type="button" onClick={() => onOpenProfile(aid)}>{details?.name || authorInfo?.name || seekerName}</button>
+          {linked ? <button className="you-name" type="button" onClick={() => openProfile(aid)}>{details?.name || authorInfo?.name || seekerName}</button>
             : <p className="you-name">{seekerName}</p>}
           {affiliation(details?.affiliation) && <p className="you-affiliation">{details.affiliation}</p>}
         </section>}
         {linked ? <section className="context-papers">
-          <div className="paper-heading"><h3>Publications</h3><span role="status">{scopeCount}</span></div>
-          <fieldset className="context-publication-scope" aria-label="Use publications in this chat">
+          <div className="paper-heading"><h3>Profile publications</h3><span role="status">{scopeCount}</span></div>
+          <p className="context-scope-help" id="profile-publication-help">Choose which of your papers to bring into this chat. You can also ask to search the catalog for other publications.</p>
+          <fieldset className="context-publication-scope" aria-label="Profile publications" aria-describedby="profile-publication-help">
             <label><input type="radio" name="publication-scope" checked={!selectionMode} onChange={useAll} />All matching publications</label>
             <label><input type="radio" name="publication-scope" checked={selectionMode} onChange={() => onChoices(selectPublications(choices, selected))} />Only the papers I choose</label>
           </fieldset>
@@ -181,23 +188,19 @@ export default function YouCard({ linked, aid, authorInfo, seekerName, choices, 
                 </li>;
               })}</ul>}</details>}
           </>}
-        </section> : <section className="context-papers"><div className="paper-heading"><h3>Publications</h3></div>
-          <p>No research profile linked.</p></section>}
+        </section> : <section className="context-papers"><div className="paper-heading"><h3>Profile publications</h3></div>
+          <p>No research profile linked. You can still search the catalog for papers and people.</p></section>}
         <ResearchContextEditor value={choices.personalContext} onChange={patch => onChoices(current => ({ ...current, personalContext: { ...current.personalContext, ...patch } }))} />
 
-        {!!livePeople.length && <section><h3 className="context-section-label">Selected people</h3><ul className="context-people">{livePeople.map(p => <li key={p.authorId}><button className="you-name" onClick={() => onOpenProfile(p.authorId)}>{p.name}</button>{affiliation(p.affiliation) && <p className="you-affiliation">{p.affiliation}</p>}</li>)}</ul></section>}
+        {!!livePeople.length && <section><h3 className="context-section-label">Selected people</h3><ul className="context-people">{livePeople.map(p => <li key={p.authorId}><button className="you-name" onClick={() => openProfile(p.authorId)}>{p.name}</button>{affiliation(p.affiliation) && <p className="you-affiliation">{p.affiliation}</p>}</li>)}</ul></section>}
         {(workingContext.goal || workingContext.requirements?.length > 0) && <section><h3 className="context-section-label">Current focus</h3><p className="you-note">{workingContext.goal}</p><ul className="context-requirements">{workingContext.requirements?.map((r, i) => <li key={i}>{r}</li>)}</ul></section>}
         {!!attachments.length && <section><h3 className="context-section-label">Pending attachments</h3><ul className="context-requirements">{attachments.map(p => <li key={p.id}>{p.title || p.filename}</li>)}</ul></section>}
-        <details className="context-explanation"><summary>What can Chat use?</summary>
-          <p>{!linked ? "There are no personal publications linked to this account." : !selectionMode ? "I can look for relevant evidence across all matching papers in your profile." : selected.length === 0 ? "I will leave your profile publications out of this chat." : `I can look for evidence in the ${selected.length === 1 ? "one paper" : selected.length + " papers"} you chose.`}
-            {interests.length ? " Your enabled research interests can guide suggestions." : ""}
-            {people.length ? ` You have included ${people.length} ${people.length === 1 ? "person" : "people"} in this chat.` : ""}
-            {attachments.length ? " Your attached documents are available when you send them." : ""}</p>
-          {!!details?.topics?.length && <p>Profile topics: {details.topics.join(" · ")}</p>}
-        </details>
+        {!!details?.topics?.length && <details className="context-explanation"><summary>Profile topics</summary>
+          <p>{details.topics.join(" · ")}</p>
+        </details>}
         {profileError && <p role="alert" className="you-note">{profileError} <button className="you-more" type="button" onClick={() => setProfileRetry(value => value + 1)}>Retry profile</button></p>}
         {error && <p role="alert" className="you-note">{error} <button className="you-more" type="button" onClick={() => setRetry(value => value + 1)}>Retry</button></p>}
       </div>
-    </aside>
-  </>;
+    </dialog>
+  );
 }

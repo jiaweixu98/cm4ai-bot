@@ -1,4 +1,4 @@
-// Actual context drawer and composer with deterministic publication/model fixtures.
+// Actual context dialog and composer with deterministic publication/model fixtures.
 const assert=require('node:assert/strict');
 const {chromium}=require('playwright');
 const base=process.env.CHAT_SMOKE_BASE||'http://127.0.0.1:3100';
@@ -78,7 +78,7 @@ const papers=Array.from({length:9},(_,i)=>({work_id:`W100${i}`,title:`Fixture pu
       assert.ok(await page.getByRole('radio',{name:'Only the papers I choose',exact:true}).isChecked());
       choices=await send();
       assert.equal(choices.publication_scope,'selected');assert.deepEqual(choices.selected_publications,[{author_id:'42',work_id:'W1000'}]);
-      // Leaving the drawer abandons the request, including before any later conversation opens.
+      // Closing the dialog abandons the request, including before any later conversation opens.
       await open();
       interestRead=Promise.withResolvers();
       const secondRead=page.waitForRequest(req=>new URL(req.url()).pathname==='/api/research-interests');

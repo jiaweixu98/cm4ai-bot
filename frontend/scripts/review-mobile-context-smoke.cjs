@@ -1,4 +1,4 @@
-// Actual mobile header and drawer; disposable HTTP fixtures, no model calls.
+// Actual mobile composer and dialog; disposable HTTP fixtures, no model calls.
 const assert=require('node:assert/strict');
 const {chromium}=require('playwright');
 const base=process.env.CHAT_SMOKE_BASE||'http://127.0.0.1:3100';
@@ -28,11 +28,11 @@ const base=process.env.CHAT_SMOKE_BASE||'http://127.0.0.1:3100';
       assert.ok(appearance.textWidth>40&&appearance.textFits);
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       await button.click();
-      await page.getByRole('complementary',{name:'Conversation context'}).waitFor();
-      assert.equal(await button.getAttribute('aria-expanded'),'true');
+      await page.getByRole('dialog',{name:'Conversation context'}).waitFor();
+      assert.equal(await page.locator('#chat-context-trigger').getAttribute('aria-expanded'),'true');
       await page.keyboard.press('Escape');
       assert.equal(await button.getAttribute('aria-expanded'),'false');
-      console.log(`PASS ${width}px: visible, named Manage context button; drawer opens, closes and fits viewport`);
+      console.log(`PASS ${width}px: visible, named Manage context button; dialog opens, closes and fits viewport`);
       await context.close();
     }
   }finally{await browser.close();}

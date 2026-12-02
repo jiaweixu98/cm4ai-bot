@@ -83,7 +83,7 @@ try {
   await page.goto(`${base}/?fresh=1&seeker_name=History+test`, {waitUntil: 'networkidle'});
   const rail = page.getByRole('complementary', {name: 'Chat history'});
   await page.getByRole('button', {name: 'Manage context', exact: true}).click();
-  const panel=page.getByRole('complementary',{name:'Conversation context'});
+  const panel=page.getByRole('dialog',{name:'Conversation context'});
   await panel.getByText('History test', {exact: true}).waitFor();
   await panel.getByRole('button',{name:'Close context'}).click();
   assert.equal(await rail.getByText('Same institution', {exact: true}).count(), 0);

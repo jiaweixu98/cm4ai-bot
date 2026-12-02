@@ -15,6 +15,7 @@ import {
   Paperclip,
   Plus,
   SidebarSimple,
+  SlidersHorizontal,
   Sparkle,
   Square,
   Stethoscope,
@@ -70,6 +71,10 @@ export function IconSpark() {
 
 export function IconPaperclip() {
   return <Paperclip {...iconProps} />;
+}
+
+export function IconContext() {
+  return <SlidersHorizontal {...iconProps} />;
 }
 
 export function IconBookmark({ filled = false }) {

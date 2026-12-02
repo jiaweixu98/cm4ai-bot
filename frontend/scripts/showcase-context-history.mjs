@@ -27,11 +27,11 @@ try {
  await page.goto(chat+'/?aid=5058469124&fresh=1',{waitUntil:'domcontentloaded'});
  await page.getByRole('button',{name:/^Explore /}).waitFor();
  const rail=page.getByRole('complementary',{name:'Chat history'});
- assert.equal(await page.getByRole('complementary',{name:'Conversation context'}).count(),0);
+ assert.equal(await page.getByRole('dialog',{name:'Conversation context'}).count(),0);
  assert.equal(await rail.getByText('Context',{exact:true}).count(),0);
- const open=async()=>{await page.getByRole('button',{name:'Manage context'}).click();const panel=page.getByRole('complementary',{name:'Conversation context'});await panel.locator('.you-paper-choice').first().waitFor();return panel;};
+ const open=async()=>{await page.getByRole('button',{name:'Manage context'}).click();const panel=page.getByRole('dialog',{name:'Conversation context'});await panel.getByRole('radio',{name:'All matching publications'}).waitFor();return panel;};
  let panel=await open();assert.ok(await panel.getByRole('radio',{name:'All matching publications'}).isChecked());await panel.getByRole('radio',{name:'Only the papers I choose'}).check();
- await panel.getByText('Topics',{exact:true}).waitFor();
+ await panel.getByText('Research interests',{exact:true}).waitFor();
  const affiliationFilter=panel.getByLabel('Publication affiliation filter');
  const institution=await affiliationFilter.locator('option').nth(1).getAttribute('value');
  await affiliationFilter.selectOption(institution);
@@ -58,9 +58,9 @@ try {
  await rail.getByRole('button',{name:/^Showcase conversation A/}).click();panel=await open();await panel.getByText(/PAGER/).first().waitFor();assert.equal(await panel.getByText('1 selected',{exact:true}).count(),1);
  assert.equal(await panel.getByLabel('Publication affiliation filter').inputValue(),institution);
  await page.screenshot({path:'/tmp/showcase-context-desktop.png'});await page.setViewportSize({width:390,height:844});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await page.screenshot({path:'/tmp/showcase-context-mobile.png'});
- await page.keyboard.press('Escape');assert.equal(await page.getByRole('complementary',{name:'Conversation context'}).count(),0);
- await page.reload({waitUntil:'domcontentloaded'});await page.getByRole('button',{name:'Manage context'}).click();await page.getByRole('complementary',{name:'Conversation context'}).getByText('1 selected',{exact:true}).waitFor();
- assert.deepEqual(errors,[]);console.log('PASS: right context starts closed, default matching publications, live searchable/paginated picker, two distinct durable selections, restored conversation, mobile fit and Escape. Chat reply stubbed; catalog, selections, auth and history are live.');
+ await page.keyboard.press('Escape');assert.equal(await page.getByRole('dialog',{name:'Conversation context'}).count(),0);
+ await page.reload({waitUntil:'domcontentloaded'});await page.getByRole('button',{name:'Manage context'}).click();await page.getByRole('dialog',{name:'Conversation context'}).getByText('1 selected',{exact:true}).waitFor();
+ assert.deepEqual(errors,[]);console.log('PASS: conversation context starts closed, default matching publications, live searchable/paginated picker, two distinct durable selections, restored conversation, mobile fit and Escape. Chat reply stubbed; catalog, selections, auth and history are live.');
 } finally {
  await browser?.close();if(auth) await auth.revokeSession(cookies);if(sql){await sql`DELETE FROM matrix_chat_sessions WHERE owner_orcid=${'account:'+account} OR owner_orcid=${'google:'+subject}`;await sql`DELETE FROM bridge_accounts WHERE id=${account}`;await sql.end({timeout:5});}await server.close();
 }
