@@ -12,7 +12,7 @@ const reset=body('resetWorkflowState','\n\n  const upsertSessionSummary').replac
 const composer=source.includes('const resetComposer =') ? body('resetComposer','\n  useEffect(').replace(/, \[[^\]]*\]\);\s*$/,'') : '() => {}';
 const cancel=body('cancelAttachmentReads','\n  const resetComposer').replace(/, \[\]\);\s*$/,'');
 let state,resolveRead;
-const sandbox={graphExploreFilters,topicContext,ownPublicationChoices,MAX_CONTEXT_PEOPLE,aid:'5101834496',normalizeMessage:x=>x,setTimeout:()=>{},PHASE:{DONE:'done',IDLE:'idle'},MAX_ATTACHED_FILES:5,attachedPapers:[],AbortController,EMPTY_RESEARCH_CONTEXT:{},structuredClone,
+const sandbox={pendingStarterRef:{current:{key:"mentor"}},graphExploreFilters,topicContext,ownPublicationChoices,MAX_CONTEXT_PEOPLE,aid:'5101834496',normalizeMessage:x=>x,setTimeout:()=>{},PHASE:{DONE:'done',IDLE:'idle'},MAX_ATTACHED_FILES:5,attachedPapers:[],AbortController,EMPTY_RESEARCH_CONTEXT:{},structuredClone,
  readAttachedFiles:()=>new Promise(r=>{resolveRead=r}),sessionRevisionsRef:{current:new Map()},sessionHydratingRef:{current:false},baselineSessionRef:{current:null},currentSessionIdRef:{current:'A'},savedFingerprintRef:{current:''},composerGenerationRef:{current:0},attachmentReadsRef:{current:new Set()}};
 for(const name of new Set((restore+attach+reset+composer+cancel).match(/\bset[A-Z]\w*/g))) if(name!=='setTimeout') sandbox[name]=value=>{const k=name.slice(3);state[k]=typeof value==='function'?value(state[k]||[]):value;};
 vm.createContext(sandbox);
@@ -24,6 +24,7 @@ state={AttachedPapers:[{id:'old'}],InputValue:'old draft'};
 apply({id:'B',revision:1,aid:'5101834496',messages:[],state:{}});
 assert.equal(state.AttachedPapers.length,0,'history switch must clear attachments');
 assert.equal(state.InputValue,'','history switch must clear draft');
+assert.equal(sandbox.pendingStarterRef.current,null,'history switch must detach the pending starter');
 let pending=add([]);let controller=[...sandbox.attachmentReadsRef.current][0];fresh();resolveRead(result);await pending;
 assert.equal(controller.signal.aborted,true);
 assert.equal(state.AttachedPapers.length,0,'late read after New chat must not attach');

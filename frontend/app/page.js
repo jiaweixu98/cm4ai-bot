@@ -172,6 +172,11 @@ export default function Home() {
   const handleSendRef = useRef(null);
   const entryParamsRef = useRef(null);
   const composerGenerationRef = useRef(0);
+  const pendingStarterRef = useRef(null);
+  const editComposer = useCallback(text => {
+    pendingStarterRef.current = null;
+    setInputValue(text);
+  }, []);
   const attachmentReadsRef = useRef(new Set());
   const cancelAttachmentReads = useCallback(() => {
     for (const controller of attachmentReadsRef.current) controller.abort();
@@ -179,6 +184,7 @@ export default function Home() {
     setReadingAttachments(false);
   }, []);
   const resetComposer = useCallback(() => {
+    pendingStarterRef.current = null;
     composerGenerationRef.current += 1;
     cancelAttachmentReads();
     setQueuedFollowUp("");
@@ -1162,6 +1168,7 @@ export default function Home() {
     if (profileDefaultsLoading || phase === PHASE.GENERATING || chatAbortRef.current) return;
     const text = String(presetText ?? inputValue).trim();
     if (!text || readingAttachments || attachmentReadsRef.current.size) return;
+    pendingStarterRef.current = null;
     let activeIntent = requestedIntent || inferPersonaIntent(text, intent);
     if (activeIntent !== intent) {
       setIntent(activeIntent);
@@ -1378,12 +1385,6 @@ export default function Home() {
     setContextPersonIds([...contextPersonIds, authorId]);
   }, [contextPersonIds]);
 
-  const handleUseStarter = useCallback((starter) => {
-    const nextIntent = starter?.intent === "mentor" ? "mentor" : "collaborator";
-    setIntent(nextIntent);
-    setInputValue(String(starter?.prompt || ""));
-  }, []);
-
   const starterOptions = {aid, linked, choices:contextChoices, people:contextPeople, personIds:contextPersonIds};
   const starterSuggestions = useStarterSuggestions(
     contextStarters({...starterOptions, profileName: authorInfo?.name || ""}),
@@ -1392,6 +1393,31 @@ export default function Home() {
   );
   const starters = starterSuggestions.cards;
   const suggestionContextKey = JSON.stringify({ aid, choices: contextChoices, people: contextPersonIds });
+  const {workflows, inputKey} = starterSuggestions;
+
+  const handleUseStarter = (starter) => {
+    setIntent(starter.intent === "mentor" ? "mentor" : "collaborator");
+    // Keep the example editable while its personalized replacement is in flight.
+    pendingStarterRef.current = matrixUserToken && !workflows
+      ? {key:starter.workflowKey, example:starter.prompt, inputKey, contextKey:suggestionContextKey, token:matrixUserToken}
+      : null;
+    setInputValue(starter.prompt);
+  };
+
+  useEffect(() => {
+    const pending = pendingStarterRef.current;
+    if (!pending) return;
+    if (pending.inputKey !== inputKey || pending.contextKey !== suggestionContextKey || pending.token !== matrixUserToken || openingSession) {
+      pendingStarterRef.current = null;
+      return;
+    }
+    const personalized = workflows?.[pending.key]?.question;
+    if (personalized) {
+      pendingStarterRef.current = null;
+      setInputValue(text => text === pending.example ? personalized : text);
+    }
+  }, [workflows, inputKey, suggestionContextKey, matrixUserToken, openingSession]);
+
   useEffect(() => { setFollowUps([]); }, [suggestionContextKey]);
 
   const suggestedPrompts = conversationFollowUps({
@@ -1736,7 +1762,7 @@ export default function Home() {
           isLoading={isLoading}
           canStop={canStop}
           inputValue={inputValue}
-          setInputValue={setInputValue}
+          setInputValue={editComposer}
           attachedPapers={attachedPapers}
           readingAttachments={readingAttachments}
           attachmentNotice={attachmentNotice}

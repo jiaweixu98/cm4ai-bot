@@ -29,9 +29,11 @@ export function useStarterSuggestions(fallback, input, token, enabled) {
   }, [inputKey, token, enabled, attempt]);
 
   const current = result?.token === token && result.inputKey === inputKey ? result : null;
-  const cards = current?.workflows ? fallback.map((card,index) => {
-    const generated = current.workflows[starterKeys[index]];
-    return {...card, description:generated.description, prompt:generated.question};
-  }) : fallback;
-  return {cards, status:current?.status, retry:() => setAttempt(n => n+1)};
+  const workflows = current?.workflows;
+  const cards = fallback.map((card, index) => {
+    const workflowKey = starterKeys[index];
+    const generated = workflows?.[workflowKey];
+    return {...card, workflowKey, ...(generated ? {description:generated.description, prompt:generated.question} : {})};
+  });
+  return {cards, workflows, inputKey, status:current?.status, retry:() => setAttempt(n => n+1)};
 }
