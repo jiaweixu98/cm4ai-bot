@@ -489,13 +489,9 @@ export default function ChatPane({
                   type="button"
                   className="starter-card"
                   onClick={() => {
-                    if (onUseStarter) {
-                      onUseStarter(starter);
-                      requestAnimationFrame(() => inputRef.current?.focus());
-                      return;
-                    }
-                    setInputValue(starter.prompt);
-                    requestAnimationFrame(() => inputRef.current?.focus());
+                    if (onUseStarter) onUseStarter(starter);
+                    else setInputValue(starter.prompt);
+                    inputRef.current?.focus();
                   }}
                 >
                   <span className="starter-icon">
