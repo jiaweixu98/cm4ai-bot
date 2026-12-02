@@ -2077,13 +2077,7 @@ a.paper-title:focus-visible {
     font-size: 0.8rem;
   }
 
-  .focal-actions .focal-return {
-    font-size: 0;
-    gap: 0;
-    width: 36px;
-    padding: 0;
-    justify-content: center;
-  }
+
 
   .focal-actions .ghost-btn svg {
     width: 17px;
@@ -3609,3 +3603,12 @@ body,
   font-size: 0.85rem;
 }
 .context-publication-scope input { flex: 0 0 auto; margin-top: 3px; }
+
+.coauthor-map-action {display:flex;align-items:center;gap:12px;width:fit-content;max-width:100%;text-align:left;padding:11px 15px;color:#174c60;background:#f0f7f8;border:1px solid #bcd6db;border-radius:10px;cursor:pointer;}
+.coauthor-map-action:hover:not(:disabled) {background:#e4f1f3;border-color:#6194a2;}
+.coauthor-map-action:focus-visible {outline:2px solid #17657b;outline-offset:3px;}
+.coauthor-map-action:disabled {opacity:.65;cursor:wait;}
+.coauthor-map-action strong,.coauthor-map-action small {display:block;}
+.coauthor-map-action strong {font-size:.9rem;}
+.coauthor-map-action small {margin-top:3px;color:#48636d;font-size:.77rem;}
+.map-symbol,.map-arrow {font-size:1.35rem;}

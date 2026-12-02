@@ -35,6 +35,7 @@ import {
 } from "./lib/matrixUi";
 import { MAX_ATTACHED_FILES, readAttachedFiles } from "./lib/attachedPapers";
 import ChatStartup from "./components/ChatStartup";
+import CoauthorMapAction from "./components/CoauthorMapAction";
 import FocalAuthorBar from "./components/FocalAuthorBar";
 import HistorySidebar from "./components/HistorySidebar";
 import YouCard from "./components/YouCard";
@@ -1678,7 +1679,6 @@ export default function Home() {
         onToggleSidebar={() => persistRail(true)}
         contextOpen={contextOpen}
         onManageContext={openingSession ? undefined : () => setContextOpen(open => !open)}
-        onReturnToGraph={inIframe ? returnToGraph : undefined}
       />
 
       {contextOpen && <YouCard
@@ -1716,9 +1716,10 @@ export default function Home() {
           onUseStarter={handleUseStarter}
           resultsWorkspace={inlineResults}
           graphSearchAction={graphFilters && (
-            <button type="button" className="ghost-btn" disabled={isLoading || openingGraphSearch} onClick={openGraphSearch}>
-              {openingGraphSearch ? "Saving chat…" : "Explore in graph"}
-            </button>
+            <CoauthorMapAction filters={graphFilters}
+              name={String(aid) === graphFilters.author_id ? authorInfo?.name :
+                contextPeople.find(person => String(person.authorId) === graphFilters.author_id)?.name}
+              busy={openingGraphSearch} disabled={isLoading} onOpen={openGraphSearch} />
           )}
           notice={savedSyncNotice || profileNotice}
           onDismissNotice={() => savedSyncNotice ? setSavedSyncNotice("") : setProfileNotice("")}

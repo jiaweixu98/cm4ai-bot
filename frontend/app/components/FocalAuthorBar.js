@@ -1,4 +1,4 @@
-import { IconBack, IconSidebar } from "./icons";
+import { IconSidebar } from "./icons";
 
 export default function FocalAuthorBar({
   authorInfo,
@@ -9,7 +9,6 @@ export default function FocalAuthorBar({
   showSidebarToggle,
   onOpenFocal,
   onToggleSidebar,
-  onReturnToGraph,
   onManageContext,
   contextOpen,
 }) {
@@ -52,12 +51,7 @@ export default function FocalAuthorBar({
             {statusLabel}
           </span>
         )}
-        {onReturnToGraph && (
-          <button className="ghost-btn focal-return" type="button" onClick={onReturnToGraph}>
-            <IconBack />
-            Back to graph
-          </button>
-        )}
+
       </div>
     </header>
   );

@@ -49,7 +49,7 @@ assert.ok(["localhost","127.0.0.1"].includes(new URL(base).hostname));
       await openChat();
       const frame=page.frameLocator("iframe[title='Ask TalentKG']");
       const input=frame.getByLabel("Describe the research help you need");
-      const explore=frame.getByRole("button",{name:"Explore in graph",exact:true});
+      const explore=frame.getByRole("button",{name:/Show coauthors on map/});
       const send=async(text,reply)=>{
         const sequence=turns+1;
         nextReply=reply;
@@ -116,7 +116,7 @@ assert.ok(["localhost","127.0.0.1"].includes(new URL(base).hostname));
       nextReply={result_update:"clear",explore_filters:filters};
       await standalone.getByRole("button",{name:"Send message",exact:true}).click();
       await standalone.getByText("Search response 6",{exact:true}).waitFor();
-      assert.equal(await standalone.getByRole("button",{name:"Explore in graph"}).count(),0);
+      assert.equal(await standalone.getByRole("button",{name:/Show coauthors on map/}).count(),0);
       assert.deepEqual(errors,[]);
       console.log("PASS "+provider+" "+width+"px: real coauthor filters, Graph POST 200 ("+matches+" researchers), preserved chat, guarded draft and 503, history and standalone");
       await context.close();
