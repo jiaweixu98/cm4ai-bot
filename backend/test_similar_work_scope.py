@@ -115,9 +115,27 @@ class SimilarWorkScopeTests(unittest.TestCase):
         tools.find_similar_work('2')
         callback.assert_called_once_with('2', work_ids=None, affiliation='all')
 
+    def test_explicit_full_catalog_similarity_keeps_the_background_for_later_queries(self):
+        callback = Mock(return_value=[])
+        tools = self.tools(callback)
+        tools.publication_scope = 'selected'
+        tools.selected_publication_refs = [{'author_id': '1', 'work_id': 'W2'}]
+        tools.publication_filters = [{'author_id': '11', 'affiliation': 'older-institute'}]
+        tools.find_similar_work('11', 'author_catalog')
+        callback.assert_called_once_with('1', work_ids=None, affiliation='all')
+        tools.find_similar_work('', 'chat_background')
+        callback.assert_called_with('1', work_ids=['W2'], affiliation='older-institute')
+
     def test_lookup_failure_is_not_reported_as_no_similar_research(self):
         tools = self.tools(Mock(side_effect=RuntimeError('backend unavailable')))
         self.assertEqual(tools.find_similar_work('')['status'], 'unavailable')
+
+    def test_unavailable_catalog_never_replaces_empty_background_with_raw_papers(self):
+        tools = ResearchTools(lambda *_: [], lambda _: {'name': 'Researcher One', 'papers': ['Raw title']},
+                              lambda *_: [], self_id='1')
+        tools.publication_scope = 'selected'
+        self.assertEqual(tools.read_person_evidence('1', '')['person']['papers'], [])
+        self.assertEqual(tools.list_author_publications('')['status'], 'unavailable')
 
     def test_selected_paper_outside_recent_page_is_still_readable(self):
         tools = self.tools(Mock(return_value=[]))

@@ -326,18 +326,26 @@ class PaperLibrary:
                 ordered[aid, row['work_id']] = {'author_id': aid, **dict(row)}
         return [row for row in ordered.values() if row is not None]
 
-    def publication_page(self, author_id, query='', offset=0, limit=20, affiliation='all'):
+    def publication_page(self, author_id, query='', offset=0, limit=20, affiliation='all', *,
+                         from_year=None, to_year=None):
         args = [int(author_id)]
         where = 'pa.author_id=?'
         sql, policy_args, policy = self.publication_condition(author_id,affiliation)
         where += sql; args.extend(policy_args)
         if query:
             where += ' AND p.title LIKE ?'; args.append('%' + query + '%')
+        if from_year is not None:
+            where += ' AND p.year >= ?'
+            args.append(from_year)
+        if to_year is not None:
+            where += ' AND p.year <= ?'
+            args.append(to_year)
         db = self._db()
-        total = db.execute(f'SELECT COUNT(*) FROM visible_paper_authors pa JOIN papers p USING(work_id) WHERE {where}', args).fetchone()[0]
+        total = db.execute(f'SELECT COUNT(DISTINCT pa.work_id) FROM visible_paper_authors pa JOIN papers p USING(work_id) WHERE {where}', args).fetchone()[0]
         rows = db.execute(f'''SELECT p.work_id, p.title, p.year, p.doi, p.pmid,
                 COUNT(*) OVER (PARTITION BY trim(p.title) COLLATE NOCASE) > 1 AS has_duplicate_title
             FROM visible_paper_authors pa JOIN papers p USING(work_id) WHERE {where}
+            GROUP BY p.work_id
             ORDER BY p.year DESC,p.cited_by DESC,p.work_id LIMIT ? OFFSET ?''', [*args,limit,offset])
         papers = [{**dict(row), 'has_duplicate_title': bool(row['title'] and row['has_duplicate_title'])} for row in rows]
         return dict(author_id=str(author_id),papers=papers,total=total,offset=offset,limit=limit,
