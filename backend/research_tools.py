@@ -142,6 +142,7 @@ class ResearchTools:
     library: object | None = None
     people: dict = field(default_factory=dict)
     evidence: dict = field(default_factory=dict)
+    bibliography_evidence_ids: set[str] = field(default_factory=set, init=False)
     result_people: list | None = None
     result_query: str = ""
     publication_search: dict | None = None
@@ -435,6 +436,7 @@ class ResearchTools:
         page = self.library.publication_page(focal, offset=offset, limit=20, affiliation=affiliation,
                                              from_year=from_year, to_year=to_year)
         papers = [self._remember_paper(focal, library_paper(row)) for row in page['papers']]
+        self.bibliography_evidence_ids.update(p['evidence_id'] for p in papers if p)
         end = offset + len(papers)
         return {'status': 'ok', 'author_id': focal, 'name': person['name'],
                 'profile_evidence_id': person['profile_evidence_id'], 'total': page['total'],

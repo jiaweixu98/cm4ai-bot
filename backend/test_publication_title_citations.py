@@ -51,6 +51,36 @@ class NamedPublicationTests(unittest.TestCase):
         part = AnswerPart(text='A clinical study of cellular response could be a project.', evidence_ids=[])
         self.assertEqual(self.render([part])['citations'], [])
 
+    def test_same_title_catalog_works_link_to_separate_publications(self):
+        title = 'An analysis of machine learning in ophthalmology'
+        self.tools.evidence = {
+            'a': {'title': title, 'work_id': 'W1000', 'url': 'https://doi.org/10.1/first'},
+            'b': {'title': title, 'work_id': 'W1001', 'url': 'https://doi.org/10.1/second'},
+            'coauthor': {'title': title, 'openalex_id': 'https://openalex.org/W1000'},
+        }
+        rendered = self.render([AnswerPart(text=f'Read “{title}”.', evidence_ids=['a', 'b', 'coauthor'])])
+        self.assertEqual([r['url'] for r in rendered['citations']],
+                         ['https://doi.org/10.1/first', 'https://doi.org/10.1/second'])
+        self.assertIn('[1] [2]', rendered['reply'])
+
+    def test_a_title_alone_cannot_identify_which_same_title_work_was_meant(self):
+        title = 'An analysis of machine learning in ophthalmology'
+        self.tools.evidence = {'a': {'title': title, 'work_id': 'W1000'},
+                               'b': {'title': title, 'work_id': 'W1001'}}
+        rendered = self.render([AnswerPart(text='These records require review.', evidence_ids=[]),
+                                AnswerPart(text=f'Read “{title}”.', evidence_ids=[])])
+        self.assertEqual(rendered['citations'], [])
+        self.assertNotIn(title, rendered['reply'])
+
+    def test_only_explicitly_requested_personal_catalog_entries_gain_footnotes(self):
+        self.tools.self_id = '1'
+        self.tools.evidence = {'a': {'title': 'First publication', 'work_id': 'W1000', 'author_id': '1'},
+                               'b': {'title': 'Related work', 'work_id': 'W1001', 'author_id': '1'}}
+        self.tools.bibliography_evidence_ids.add('a')
+        rendered = self.render([AnswerPart(text='First publication.', evidence_ids=['a']),
+                                AnswerPart(text='Background material.', evidence_ids=['b'])])
+        self.assertEqual([r['title'] for r in rendered['citations']], ['First publication'])
+
     def test_canonically_equivalent_accented_titles_share_a_reference(self):
         title = 'Clinical research at the café'
         self.tools.evidence = {'a': {'title': title}, 'b': {'title': title.replace('é', 'e\u0301')}}

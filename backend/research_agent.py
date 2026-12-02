@@ -19,6 +19,7 @@ from openai.types.shared import Reasoning
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
 import research_skills
+from paper_library import doi_key, work_key
 from research_tools import PublicationBasis, ResearchTools
 from tkg_publications import normalized_words
 
@@ -522,6 +523,20 @@ def _shortlist_cards(answer: ResearchAnswer, tools: ResearchTools) -> list[dict]
     return cards
 
 
+def _citation_identity(eid: str, record: dict) -> tuple[str, str]:
+    """Authors can cite the same work; different works can have identical titles."""
+    work = record.get('work_id') or record.get('openalex_id')
+    if work:
+        return ('record', work_key(work))
+    url = str(record.get('url') or '').strip()
+    doi = doi_key(record.get('doi') or url)
+    if doi.startswith('10.'):
+        return ('doi', doi)
+    if url:
+        return ('url', url)
+    return ('title', normalized_words(record.get('title', '')) or eid)
+
+
 def render_answer(answer: ResearchAnswer, tools: ResearchTools) -> dict:
     """Resolve citation IDs before showing content; never trust generated records.
 
@@ -542,8 +557,11 @@ def render_answer(answer: ResearchAnswer, tools: ResearchTools) -> dict:
             if alias:
                 aliases[str(alias).casefold()] = eid
                 aliases[str(alias).rsplit("/", 1)[-1].casefold()] = eid
-    titled = [(eid, normalized_words(r["title"]))
-              for eid, r in tools.evidence.items() if len(r.get("title", "").split()) >= 5]
+    titled = {}
+    for eid, record in tools.evidence.items():
+        if len(record.get("title", "").split()) >= 5:
+            title = normalized_words(record["title"])
+            titled.setdefault(title, {}).setdefault(_citation_identity(eid, record), []).append(eid)
     card_evidence = {entry.author_id: eid for entry in answer.shortlist for eid in entry.evidence_ids[:1]
                      if tools.evidence.get(eid, {}).get("author_id") == entry.author_id}
     for block in answer.blocks:
@@ -553,7 +571,12 @@ def render_answer(answer: ResearchAnswer, tools: ResearchTools) -> dict:
             if not any(eid in tools.evidence for eid in ids):
                 # A part that quotes a tool-returned title is grounded in that record.
                 words = f" {normalized_words(part.text)} "
-                ids += [eid for eid, title in titled if title and f" {title} " in words]
+                for title, matches in titled.items():
+                    if title and len(matches) == 1 and f" {title} " in words:
+                        records = next(iter(matches.values()))
+                        ids.extend(eid for eid in records if not tools.evidence[eid].get('author_id')
+                                   or tools.evidence[eid]['author_id'] in block.person_ids
+                                   or tools.evidence[eid]['author_id'] == tools.self_id)
             if block.kind != "research":
                 ids = [eid for eid in ids if eid in tools.evidence]
             if not ids and block.kind in {"research", "general"}:
@@ -610,7 +633,7 @@ def render_answer(answer: ResearchAnswer, tools: ResearchTools) -> dict:
 
     def number(eid: str) -> str:
         # Coauthors hold separate records of one paper; they share one reference number.
-        key = normalized_words(tools.evidence[eid].get("title", "")) or eid
+        key = _citation_identity(eid, tools.evidence[eid])
         if key not in citation_numbers:
             citations.append(tools.evidence[eid])
             citation_numbers[key] = len(citations)
@@ -626,8 +649,8 @@ def render_answer(answer: ResearchAnswer, tools: ResearchTools) -> dict:
         cited = [[] for _ in lines]
         for eid in dict.fromkeys(evidence_ids):
             owner = tools.evidence[eid].get("author_id")
-            if owner and owner == tools.self_id:
-                # The user's own papers ground the sentence but need no reference for them.
+            if owner and owner == tools.self_id and eid not in tools.bibliography_evidence_ids:
+                # Passive profile context does not need a footnote; a requested bibliography does.
                 continue
             surname = tools.people.get(owner, {}).get("name", "").split()[-1:] if owner else []
             index = next((i for i, line in enumerate(lines)
