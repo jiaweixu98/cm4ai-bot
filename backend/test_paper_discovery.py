@@ -362,6 +362,70 @@ class DiscoveryTests(unittest.TestCase):
         tools.publication_scope='selected'; tools.selected_publication_refs=[]
         self.assertEqual(tools.explore_coauthors('','','','',None,None,10)['status'],'needs_selection')
 
+    def test_explicit_catalog_lookup_is_independent_of_personal_background(self):
+        from research_tools import ResearchTools
+        # Author 2 wrote W1001 with the focal author and W1002 independently.
+        with sqlite3.connect(self.path / 'papers.sqlite') as db:
+            db.execute("INSERT INTO paper_authors VALUES('W1002',2,2,'confirmed')")
+        tools = ResearchTools(lambda *_: [], lambda aid: {'name': f'Person {aid}'},
+                              lambda *_: [], library=self.library, self_id='1')
+        tools.publication_scope = 'selected'
+        for selected in ([], [{'author_id': '1', 'work_id': 'W1001'}]):
+            with self.subTest(selected=selected):
+                tools.calls.clear()
+                tools.selected_publication_refs = selected
+                own = tools.list_author_publications('')
+                self.assertEqual([p['work_id'] for p in own['papers']], ['W1001', 'W1003'])
+                self.assertEqual(own['total'], 2)
+                self.assertIsNone(own['next_offset'])
+                self.assertTrue(all(p['evidence_id'] in tools.evidence for p in own['papers']))
+                coauthor = tools.list_author_publications('2')
+                self.assertEqual({p['work_id'] for p in coauthor['papers']}, {'W1001', 'W1002'})
+                network = tools.explore_coauthors('', '', '', '', None, None, publication_basis='author_catalog')
+                self.assertEqual({p['author_id'] for p in network['people']}, {'2', '4'})
+                self.assertIsNone(network['filters']['work_ids'])
+                self.assertEqual(network['filters']['publication_basis'], 'author_catalog')
+                restricted = tools.explore_coauthors('', '', '', '', None, None, publication_basis='chat_background')
+                self.assertEqual([p['author_id'] for p in restricted['people']], ['2'] if selected else [])
+                background = tools.read_context('1', [], [])
+                self.assertEqual([p['work_id'] for p in background['profile_context']['papers']],
+                                 [p['work_id'] for p in selected])
+        # Even an explicit complete catalog request honors reviewed authorship.
+        with sqlite3.connect(self.state) as db:
+            db.execute("INSERT INTO excluded_links VALUES('test-v1',1,'W1003')")
+        self.assertEqual([p['work_id'] for p in tools.list_author_publications('')['papers']], ['W1001'])
+
+    def test_catalog_bibliography_respects_requested_years_and_publication_affiliation(self):
+        from research_tools import ResearchTools
+        tools = ResearchTools(lambda *_: [], lambda aid: {'name': f'Person {aid}'},
+                              lambda *_: [], library=self.library, self_id='1')
+        with sqlite3.connect(self.path / 'papers.sqlite') as db:
+            db.execute("INSERT INTO paper_authors VALUES('W1002',2,2,'confirmed')")
+        self.assertEqual([p['work_id'] for p in tools.list_author_publications('', to_year=2020)['papers']], ['W1003'])
+        self.assertEqual(tools.list_author_publications('2', to_year=2024, institution='Clinical Institute')['total'], 0)
+        narrowed = tools.list_author_publications('2', from_year=2025, to_year=2025, institution='clinical institute')
+        self.assertEqual([p['work_id'] for p in narrowed['papers']], ['W1001'])
+        unknown = tools.list_author_publications('2', institution='Some other place')
+        self.assertEqual(unknown, {'status': 'unknown_affiliation', 'papers': [],
+                                   'available_institutions': ['Clinical Institute']})
+
+    def test_publication_catalog_paginates_and_requires_a_resolvable_researcher(self):
+        from research_tools import ResearchTools
+        tools = ResearchTools(lambda *_: [], lambda aid: {'name': 'Focal person'} if aid == '1' else {},
+                              lambda *_: [], library=self.library)
+        self.assertEqual(tools.list_author_publications('')['status'], 'needs_person')
+        self.assertEqual(tools.list_author_publications('99')['status'], 'not_found')
+        with sqlite3.connect(self.path / 'papers.sqlite') as db:
+            db.execute("INSERT INTO paper_authors VALUES('W1001',1,2,'confirmed')")
+            for i in range(20):
+                work = f'W{2000+i}'
+                db.execute('INSERT INTO papers(work_id,title,year) VALUES(?,?,?)', (work, f'Paper {i}', 2021))
+                db.execute("INSERT INTO paper_authors VALUES(?,1,1,'confirmed')", (work,))
+        first = tools.list_author_publications('1')
+        last = tools.list_author_publications('1', first['next_offset'])
+        self.assertEqual((first['total'], first['next_offset'], last['next_offset']), (22, 20, None))
+        self.assertEqual(len({p['work_id'] for p in [*first['papers'], *last['papers']]}), 22)
+
     def test_coauthor_counts_deduplicate_authorship_links(self):
         with sqlite3.connect(self.path/'papers.sqlite') as db:
             db.execute("INSERT INTO paper_authors VALUES('W1001',2,2,'unrecognised')")

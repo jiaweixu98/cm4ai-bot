@@ -49,7 +49,7 @@ from data_loader import (
 import attachments
 from bridge_metadata import BridgeMetadataClient, BridgeMetadataUnavailable
 from paper_library import title_key, PublicationDecisionsUnavailable
-from research_tools import library_paper, ResearchTools
+from research_tools import library_paper, PublicationBasis, ResearchTools
 from retriever import Retriever
 from session_store import (
     SessionConflictError,
@@ -1956,6 +1956,8 @@ class AgentWorkingContext(BaseModel):
 
 class CoauthorFilters(BaseModel):
     """Previously applied chat filters, independently of publication selection."""
+
+    publication_basis: PublicationBasis | None = None
 
     author_id: str = Field(max_length=20, pattern=r'^\d+$')
     specialty: str = Field(default='', max_length=200)

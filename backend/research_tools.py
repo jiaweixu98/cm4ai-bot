@@ -7,7 +7,7 @@ import json
 import os
 import re
 import time
-from typing import Callable
+from typing import Callable, Literal
 from tkg_publications import normalized_words
 from context_selection import matching_selection_sample, resolve_references
 from catalog_context import ContextLibrary, is_author_id, is_catalog_author
@@ -34,6 +34,7 @@ ABSTRACT_CHARS = 1500
 EXCERPT_CHARS = 700
 LIBRARY_SCOPE = "papers by researchers in the catalog"
 RRF_K = 60
+PublicationBasis = Literal["chat_background", "author_catalog"]
 
 
 def paper_title(paper) -> str:
@@ -267,6 +268,10 @@ class ResearchTools:
                 papers = [library_paper(p) for ref in sample if (p := self.library.work(ref['work_id']))]
             else:
                 papers = [library_paper(p) for p in self.library.publication_page(author_id,limit=24,affiliation=affiliation)['papers'] if p['work_id'] in allowed]
+        elif author_id == str(self.self_id) and getattr(self, 'publication_scope', 'eligible') == 'selected':
+            # An unavailable reviewed catalog cannot verify personal background papers.
+            papers = []
+            allowed = set()
         elif self.library is not None and hasattr(self.library, 'author_works'):
             papers = [library_paper(p) for p in self.library.author_works(author_id)[:24]]
         # A lexical ordering of the available titles, not a scientific fit score.
@@ -340,8 +345,23 @@ class ResearchTools:
         return self._publication_results(result, 'potential audience for ' + (source.get('title') or source.get('abstract') or title or abstract),
                                          'find_paper_audience')
 
+    def _discovery_publications(self, author_id: str, basis: PublicationBasis):
+        """Resolve the focal works for one search without changing the chat's background."""
+        if basis not in ('chat_background', 'author_catalog'):
+            raise ValueError('Unknown publication basis')
+        if basis == 'author_catalog' or author_id != str(self.self_id):
+            return None, 'all'
+        affiliation = next((f['affiliation'] for f in getattr(self, 'publication_filters', [])
+                            if self.library and self.library.canonical_author(f['author_id']) == author_id), 'all')
+        if getattr(self, 'publication_scope', 'eligible') != 'selected':
+            return None, affiliation
+        works = [p['work_id'] for p in getattr(self, 'selected_publication_refs', [])
+                 if str(p['author_id']) == author_id]
+        return works, affiliation
+
     def explore_coauthors(self, author_id: str, specialty: str, institution: str, geography: str,
-                          from_year: int | None, to_year: int | None, limit: int = 8) -> dict:
+                          from_year: int | None, to_year: int | None, limit: int = 8,
+                          publication_basis: PublicationBasis = 'chat_background') -> dict:
         self._charge('explore_coauthors')
         focal = str(author_id or self.self_id)
         if self.library is not None and hasattr(self.library,'canonical_author'):
@@ -351,12 +371,9 @@ class ResearchTools:
                     'message':'This curated profile has no indexed coauthor record yet. Its publications can still be used as research context.'}
         if not focal.isdigit(): return {'status':'needs_person','people':[]}
         if self.library is None: return {'status':'unavailable','people':[]}
-        filters = getattr(self,'publication_filters',[])
-        affiliation = next((f['affiliation'] for f in filters if focal == str(self.self_id) and self.library.canonical_author(f['author_id'])==focal),'all')
-        selected = focal == str(self.self_id) and getattr(self,'publication_scope','eligible') == 'selected'
-        works = [p['work_id'] for p in getattr(self,'selected_publication_refs',[]) if str(p['author_id'])==focal] if selected else None
-        if selected and not works:
-            return {'status':'needs_selection','people':[], 'message':'Select publications by this researcher, or use all eligible publications.'}
+        works, affiliation = self._discovery_publications(focal, publication_basis)
+        if works == []:
+            return {'status':'needs_selection','people':[], 'message':'There are no personal papers in the chat background.'}
         from paper_discovery import explore
         # This operation only supports indexed authors. Keep all shared cache
         # state (including byte accounting) on the original snapshot library.
@@ -366,6 +383,7 @@ class ResearchTools:
                          limit=limit,
                          affiliation_lookup=lambda aid: (self.details(aid) or {}).get("affiliations", []),
                          work_ids=works,publication_affiliation=affiliation)
+        result = {**result, 'filters': {**result['filters'], 'publication_basis': publication_basis}}
         return self._publication_results(result,'recorded coauthors matching the publication filters','explore_coauthors')
 
     def resolve_person(self, name: str) -> dict:
@@ -387,6 +405,42 @@ class ResearchTools:
         self._charge("read_person_evidence")
         person = self._person(author_id, question[:2000])
         return {"status": "ok" if person else "not_found", "person": person}
+
+    def list_author_publications(self, author_id: str, offset: int = 0, from_year: int | None = None,
+                                 to_year: int | None = None, institution: str = '') -> dict:
+        """Page through an explicitly requested catalog bibliography, respecting live authorship decisions."""
+        self._charge('list_author_publications')
+        focal = str(author_id or self.self_id).strip()
+        if not is_author_id(focal):
+            return {'status': 'needs_person', 'papers': []}
+        if self.library is None:
+            return {'status': 'unavailable', 'papers': []}
+        person = self._person(focal, limit=0)
+        if not person:
+            return {'status': 'not_found', 'papers': []}
+        if offset < 0 or offset > 2**31 - 1:
+            raise ValueError('Provide a valid publication offset')
+        focal = person['author_id']
+        if from_year is not None and to_year is not None and from_year > to_year:
+            raise ValueError('The start year must be before the end year')
+        affiliation = 'all'
+        if institution.strip():
+            options = self.library.publication_condition(focal)[2]['filter_options']
+            option = next((o for o in options if institution == o['group_id']
+                           or normalized_words(institution) == normalized_words(o['institution'])), None)
+            if not option:
+                return {'status': 'unknown_affiliation', 'papers': [],
+                        'available_institutions': [o['institution'] for o in options]}
+            affiliation = option['group_id']
+        page = self.library.publication_page(focal, offset=offset, limit=20, affiliation=affiliation,
+                                             from_year=from_year, to_year=to_year)
+        papers = [self._remember_paper(focal, library_paper(row)) for row in page['papers']]
+        end = offset + len(papers)
+        return {'status': 'ok', 'author_id': focal, 'name': person['name'],
+                'profile_evidence_id': person['profile_evidence_id'], 'total': page['total'],
+                'filters': {'institution': institution, 'from_year': from_year, 'to_year': to_year},
+                'papers': [_with_excerpt(paper) for paper in papers if paper],
+                'next_offset': end if papers and end < page['total'] else None}
 
     def _fuse(self, facets: list[str], scope: str, exclude_ids: list[str]) -> list[dict]:
         # Existing retrieval scores are not comparable across independently phrased
@@ -500,7 +554,7 @@ class ResearchTools:
         record = self._remember_paper(author_id, paper)
         return _with_excerpt(record) if record else None
 
-    def find_similar_work(self, author_id: str) -> dict:
+    def find_similar_work(self, author_id: str, publication_basis: PublicationBasis = 'chat_background') -> dict:
         """People whose papers are close to this person's, and who have not written with them.
 
         An empty author_id uses the signed-in researcher. Order is the paper-vector order.
@@ -516,16 +570,10 @@ class ResearchTools:
             return {"status": "empty", "people": []}
         if not focal.isdigit():
             return {"status": "empty", "people": [], "reason": "no_focal_person"}
-        own = focal == str(self.self_id)
-        affiliation = next((f['affiliation'] for f in getattr(self, 'publication_filters', [])
-                            if own and self.library is not None and
-                            self.library.canonical_author(f['author_id']) == focal), 'all')
-        selected = own and getattr(self, 'publication_scope', 'eligible') == 'selected'
-        works = [p['work_id'] for p in getattr(self, 'selected_publication_refs', [])
-                 if str(p['author_id']) == focal] if selected else None
-        if selected and not works:
+        works, affiliation = self._discovery_publications(focal, publication_basis)
+        if works == []:
             return {'status': 'needs_selection', 'people': [],
-                    'message': 'Select publications by this researcher, or use all eligible publications.'}
+                    'message': 'There are no personal papers in the chat background.'}
         try:
             rows = list(self.similar(focal, work_ids=works, affiliation=affiliation) or [])
         except Exception:

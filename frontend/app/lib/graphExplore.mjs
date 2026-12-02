@@ -7,6 +7,7 @@ export function graphExploreFilters(search, choices, viewerId) {
   const shortText = (value, max) => value == null || (typeof value === "string" && value.length <= max);
   if ((search.topics != null && (!strings(search.topics, 200) || search.topics.length > 8)) ||
       (search.work_ids != null && !strings(search.work_ids, 600)) ||
+      ![undefined, "author_catalog", "chat_background"].includes(search.publication_basis) ||
       ![undefined, "all", "any"].includes(search.topic_match) ||
       ![search.specialty, search.institution, search.geography].every(value => shortText(value, 200)) ||
       !shortText(search.publication_affiliation, 600)) return null;
@@ -17,7 +18,7 @@ export function graphExploreFilters(search, choices, viewerId) {
   const author = String(search.author_id);
   let works = search.work_ids ?? null;
   let affiliation = search.publication_affiliation || "all";
-  if (author === String(viewerId)) {
+  if (author === String(viewerId) && search.publication_basis !== "author_catalog") {
     if (choices?.publicationScope === "selected") {
       const selected = (choices.selectedPapers || []).filter(p => String(p.author_id) === author).map(p => p.work_id);
       works = works === null ? selected : works.filter(work => selected.includes(work));
@@ -31,5 +32,6 @@ export function graphExploreFilters(search, choices, viewerId) {
   }
   return {author_id:author, coauthors_only:true, topics:search.topics || [], topic_match:search.topic_match || "any",
     specialty:search.specialty || "", institution:search.institution || "", geography:search.geography || "",
-    from_year:from ?? null, to_year:to ?? null, publication_affiliation:affiliation, work_ids:works};
+    from_year:from ?? null, to_year:to ?? null, publication_affiliation:affiliation, work_ids:works,
+    ...(search.publication_basis && {publication_basis:search.publication_basis})};
 }

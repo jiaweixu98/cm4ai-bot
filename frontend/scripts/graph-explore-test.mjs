@@ -18,3 +18,13 @@ const choices={publicationFilters:[{author_id:"42",affiliation:"lab-b"}]};
 assert.equal(graphExploreFilters(search,choices,"42").publication_affiliation,"lab-b");
 assert.equal(graphExploreFilters({...search,publication_affiliation:"lab-a"},choices,"42"),null);
 console.log("PASS coauthor Graph filters, invalid searches, explicit empty selections, other authors and affiliation restrictions");
+
+const fullCatalog = {...search, publication_basis:"author_catalog", from_year:2020};
+const restored = graphExploreFilters(fullCatalog);
+const map = graphExploreFilters(restored, {...selection("W1"), ...choices}, "42");
+assert.equal(map.publication_basis, "author_catalog");
+assert.equal(map.from_year, 2020);
+assert.equal(map.work_ids, null);
+assert.equal(map.publication_affiliation, "all");
+assert.deepEqual(graphExploreFilters({...search,publication_basis:"chat_background"},selection("W1"),"42").work_ids,["W1"]);
+assert.equal(graphExploreFilters({...search,publication_basis:"invalid"},null,"42"),null);

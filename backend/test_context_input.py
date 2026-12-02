@@ -15,7 +15,7 @@ class ContextInputTests(unittest.TestCase):
         self.assertEqual(body['publication_scope'], 'selected')
         self.assertEqual(body['selected_publication_count'], 0)
         self.assertEqual(body['selected_publications'], [])
-        self.assertFalse(body['user_publications_on_record'])
+        self.assertFalse(body['personal_background_has_papers'])
 
     def test_count_uses_resolved_papers(self):
         paper={'author_id':'123','work_id':'W1','title':'Verified paper'}
@@ -38,7 +38,7 @@ class PersonalContextTests(ContextInputTests):
         self.assertEqual(body['self_reported_connections'][0]['relationship'],'met')
         self.assertFalse(body['has_profile_context'])
         self.assertFalse(body['has_selected_people'])
-        self.assertFalse(body['user_publications_on_record'])
+        self.assertFalse(body['personal_background_has_papers'])
 
     def test_current_empty_context_is_explicit(self):
         body=json.loads(_build_input(self.request([]))[-1]['content'])
