@@ -46,7 +46,7 @@ const papers=Array.from({length:9},(_,i)=>({work_id:`W100${i}`,title:`Fixture pu
       assert.ok(await page.getByRole('radio',{name:'All matching publications',exact:true}).isChecked());
       assert.equal(await page.locator('.you-note').filter({hasText:'0/8 selected'}).count(),0);
       await page.getByRole('radio',{name:'Only the papers I choose',exact:true}).check();
-      await page.getByText('None selected',{exact:true}).waitFor();
+      await page.getByText('No profile papers in use',{exact:true}).waitFor();
       assert.equal(await page.getByRole('navigation',{name:'Publication pages'}).count(),0);
       let choices=await send();
       assert.equal(choices.publication_scope,'selected');assert.deepEqual(choices.selected_publications,[]);
